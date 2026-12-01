@@ -9,6 +9,8 @@ const MENU_FREEZE_THIS = 'freeze-this-tab';
 
 let offscreenCreating = null;
 let qolSyncQueue = Promise.resolve();
+let sessionAudioQueue = Promise.resolve();
+let badgeUpdateSeq = 0;
 const tabVolumeQueues = new Map();
 
 function enqueueTabVolume(tabId, task) {
@@ -21,6 +23,33 @@ function enqueueTabVolume(tabId, task) {
     }
   });
   return next;
+}
+
+function enqueueSessionAudio(task) {
+  const next = sessionAudioQueue.then(task, task);
+  sessionAudioQueue = next.catch(() => {});
+  return next;
+}
+
+function clampVolume(rawVolume) {
+  return Math.max(0, Math.min(200, Math.round(Number(rawVolume) || 0)));
+}
+
+function normalizeAudioConfig(raw) {
+  if (typeof raw === 'number') {
+    return { volume: clampVolume(raw), mono: false };
+  }
+  if (raw && typeof raw === 'object') {
+    return {
+      volume: raw.volume === undefined ? 100 : clampVolume(raw.volume),
+      mono: Boolean(raw.mono)
+    };
+  }
+  return { volume: 100, mono: false };
+}
+
+function isAlteredAudio(config) {
+  return config.volume !== 100 || Boolean(config.mono);
 }
 
 async function hasOffscreenDocument() {
@@ -53,25 +82,103 @@ async function ensureOffscreenDocument() {
 
 async function getTabVolumesMap() {
   const data = await chrome.storage.session.get('tabVolumes');
-  return data.tabVolumes && typeof data.tabVolumes === 'object' ? data.tabVolumes : {};
-}
-
-async function setStoredTabVolume(tabId, volume) {
-  const map = await getTabVolumesMap();
-  map[String(tabId)] = volume;
-  await chrome.storage.session.set({ tabVolumes: map });
-}
-
-async function clearStoredTabVolume(tabId) {
-  const map = await getTabVolumesMap();
-  if (String(tabId) in map) {
-    delete map[String(tabId)];
-    await chrome.storage.session.set({ tabVolumes: map });
+  const rawMap = data.tabVolumes && typeof data.tabVolumes === 'object' ? data.tabVolumes : {};
+  const normalized = {};
+  for (const [tabId, entry] of Object.entries(rawMap)) {
+    const cfg = normalizeAudioConfig(entry);
+    if (isAlteredAudio(cfg)) {
+      normalized[tabId] = cfg;
+    }
   }
+  return normalized;
 }
 
-async function stopTabAudio(tabId) {
-  await clearStoredTabVolume(tabId);
+async function setStoredTabAudio(tabId, config) {
+  const next = normalizeAudioConfig(config);
+  return enqueueSessionAudio(async () => {
+    const map = await getTabVolumesMap();
+    if (isAlteredAudio(next)) {
+      map[String(tabId)] = next;
+    } else {
+      delete map[String(tabId)];
+    }
+    await chrome.storage.session.set({ tabVolumes: map });
+    return map;
+  });
+}
+
+async function clearStoredTabAudio(tabId) {
+  return enqueueSessionAudio(async () => {
+    const map = await getTabVolumesMap();
+    if (String(tabId) in map) {
+      delete map[String(tabId)];
+      await chrome.storage.session.set({ tabVolumes: map });
+    }
+    return map;
+  });
+}
+
+async function getSoloState() {
+  const data = await chrome.storage.session.get('soloState');
+  const raw = data.soloState;
+  if (!raw || typeof raw !== 'object' || typeof raw.ownerTabId !== 'number') {
+    return null;
+  }
+  return {
+    ownerTabId: raw.ownerTabId,
+    windowId: typeof raw.windowId === 'number' ? raw.windowId : null,
+    mutedTabIds: Array.isArray(raw.mutedTabIds)
+      ? raw.mutedTabIds.filter((id) => typeof id === 'number')
+      : []
+  };
+}
+
+async function setSoloState(state) {
+  if (!state) {
+    await chrome.storage.session.remove('soloState');
+    return null;
+  }
+  await chrome.storage.session.set({ soloState: state });
+  return state;
+}
+
+async function syncCapturedTabGain(tabId, explicitMuted) {
+  const map = await getTabVolumesMap();
+  const cfg = map[String(tabId)];
+  if (!cfg || !isAlteredAudio(cfg)) return;
+  if (!(await hasOffscreenDocument())) return;
+
+  let isMuted = explicitMuted;
+  if (typeof isMuted !== 'boolean') {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    isMuted = Boolean(tab?.mutedInfo?.muted);
+  }
+
+  await chrome.runtime
+    .sendMessage({
+      target: 'offscreen',
+      type: 'UPDATE_VOLUME',
+      tabId,
+      volume: isMuted ? 0 : cfg.volume,
+      mono: cfg.mono
+    })
+    .catch(() => {});
+}
+
+async function setChromeTabMuted(tabId, muted) {
+  const updatedTab = await chrome.tabs.update(tabId, { muted: Boolean(muted) });
+  const actualMuted = Boolean(updatedTab?.mutedInfo?.muted);
+  await enqueueTabVolume(tabId, () => syncCapturedTabGain(tabId, actualMuted));
+  updateActionBadge();
+  return actualMuted;
+}
+
+async function restoreSoloMutedTabs(tabIds) {
+  if (!Array.isArray(tabIds) || tabIds.length === 0) return;
+  await Promise.allSettled(tabIds.map((id) => setChromeTabMuted(id, false)));
+}
+
+async function stopOffscreenCapture(tabId) {
   if (!(await hasOffscreenDocument())) return;
 
   try {
@@ -88,41 +195,431 @@ async function stopTabAudio(tabId) {
   }
 }
 
-async function setTabVolume(tabId, rawVolume) {
+async function stopTabAudio(tabId) {
+  await clearStoredTabAudio(tabId);
+  await stopOffscreenCapture(tabId);
+  updateActionBadge();
+}
+
+async function setTabAudio(tabId, partialConfig) {
   return enqueueTabVolume(tabId, async () => {
-    const volume = Math.max(0, Math.min(200, Math.round(Number(rawVolume) || 0)));
+    const currentMap = await getTabVolumesMap();
+    const prev = currentMap[String(tabId)] || { volume: 100, mono: false };
+    const next = {
+      volume:
+        partialConfig.volume === undefined
+          ? prev.volume
+          : clampVolume(partialConfig.volume),
+      mono: partialConfig.mono === undefined ? prev.mono : Boolean(partialConfig.mono)
+    };
+
+    if (!isAlteredAudio(next)) {
+      await stopTabAudio(tabId);
+      return { ok: true, volume: 100, mono: false, altered: false };
+    }
+
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const effectiveVolume = tab?.mutedInfo?.muted ? 0 : next.volume;
 
     if (await hasOffscreenDocument()) {
       const updateRes = await chrome.runtime.sendMessage({
         target: 'offscreen',
         type: 'UPDATE_VOLUME',
         tabId,
-        volume
+        volume: effectiveVolume,
+        mono: next.mono
       });
 
       if (updateRes?.ok && updateRes.hasStream) {
-        await setStoredTabVolume(tabId, volume);
-        return { ok: true, volume };
+        await setStoredTabAudio(tabId, next);
+        updateActionBadge();
+        return { ok: true, volume: next.volume, mono: next.mono, altered: true };
       }
     }
 
     await ensureOffscreenDocument();
-    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    let streamId;
+    try {
+      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    } catch (err) {
+      const msg = err?.message || String(err);
+      const needsFocus = /invoked|activeTab|permission/i.test(msg);
+      return {
+        ok: false,
+        code: needsFocus ? 'CAPTURE_NEEDS_FOCUS' : 'CAPTURE_FAILED',
+        error: needsFocus
+          ? 'Chrome requires focusing this tab once before capturing its audio.'
+          : msg
+      };
+    }
+
     const startRes = await chrome.runtime.sendMessage({
       target: 'offscreen',
       type: 'START_CAPTURE',
       tabId,
       streamId,
-      volume
+      volume: effectiveVolume,
+      mono: next.mono
     });
 
     if (!startRes?.ok) {
-      throw new Error(startRes?.error || 'Failed to start tab audio capture.');
+      return {
+        ok: false,
+        code: 'CAPTURE_FAILED',
+        error: startRes?.error || 'Failed to start tab audio capture.'
+      };
     }
 
-    await setStoredTabVolume(tabId, volume);
-    return { ok: true, volume };
+    await setStoredTabAudio(tabId, next);
+    updateActionBadge();
+    return { ok: true, volume: next.volume, mono: next.mono, altered: true };
   });
+}
+
+async function toggleSoloForTab(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  const existingSolo = await getSoloState();
+
+  if (existingSolo && existingSolo.ownerTabId === tabId) {
+    await restoreSoloMutedTabs(existingSolo.mutedTabIds);
+    await setSoloState(null);
+    return { ok: true, soloActive: false };
+  }
+
+  if (existingSolo && existingSolo.windowId === tab.windowId) {
+    const toRestore = existingSolo.mutedTabIds.filter((id) => id !== tabId);
+    await restoreSoloMutedTabs(toRestore);
+    await setSoloState(null);
+  }
+
+  const [windowTabs, map] = await Promise.all([
+    chrome.tabs.query({ windowId: tab.windowId }),
+    getTabVolumesMap()
+  ]);
+
+  const targets = windowTabs.filter((t) => {
+    if (typeof t.id !== 'number' || t.id === tabId) return false;
+    if (t.mutedInfo?.muted) return false;
+    const cfg = map[String(t.id)];
+    return Boolean(t.audible) || Boolean(cfg && isAlteredAudio(cfg));
+  });
+
+  const mutedTabIds = [];
+  await Promise.all(
+    targets.map(async (t) => {
+      try {
+        await setChromeTabMuted(t.id, true);
+        mutedTabIds.push(t.id);
+      } catch {
+        // Ignore protected or closing tabs.
+      }
+    })
+  );
+
+  if (tab.mutedInfo?.muted) {
+    try {
+      await setChromeTabMuted(tabId, false);
+    } catch {
+      // Ignore if unmute fails.
+    }
+  }
+
+  if (mutedTabIds.length === 0) {
+    return { ok: true, soloActive: false, mutedCount: 0 };
+  }
+
+  await setSoloState({
+    ownerTabId: tabId,
+    windowId: tab.windowId,
+    mutedTabIds
+  });
+
+  return { ok: true, soloActive: true, mutedCount: mutedTabIds.length };
+}
+
+async function resetAllTabsAudio(windowId) {
+  const [windowTabs, map, soloState] = await Promise.all([
+    typeof windowId === 'number'
+      ? chrome.tabs.query({ windowId })
+      : chrome.tabs.query({}),
+    getTabVolumesMap(),
+    getSoloState()
+  ]);
+
+  const windowTabIds = new Set(windowTabs.map((t) => t.id).filter((id) => typeof id === 'number'));
+  const tabIdsToStop = Object.keys(map)
+    .map((id) => Number(id))
+    .filter((id) => typeof windowId !== 'number' || windowTabIds.has(id));
+
+  await Promise.all(
+    tabIdsToStop.map((tabId) => enqueueTabVolume(tabId, () => stopTabAudio(tabId)))
+  );
+
+  if (soloState && (typeof windowId !== 'number' || soloState.windowId === windowId)) {
+    await restoreSoloMutedTabs(soloState.mutedTabIds);
+    await setSoloState(null);
+  }
+
+  updateActionBadge();
+  return { ok: true };
+}
+
+function getTabDomainLabel(rawUrl) {
+  if (!rawUrl) return 'Browser tab';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'file:') return 'Local file';
+    return parsed.hostname || parsed.protocol.replace(':', '');
+  } catch {
+    return 'Browser tab';
+  }
+}
+
+function isCapturableUrl(rawUrl) {
+  if (!rawUrl) return false;
+  return !/^(chrome|chrome-extension|edge|about|devtools|view-source):/i.test(rawUrl);
+}
+
+function formatTabAudioSummary(tab, map, soloState) {
+  const cfg = map[String(tab.id)] || { volume: 100, mono: false };
+  const altered = isAlteredAudio(cfg);
+  const domain = getTabDomainLabel(tab.url);
+
+  return {
+    id: tab.id,
+    windowId: tab.windowId,
+    index: tab.index,
+    title: tab.title || domain,
+    url: tab.url || '',
+    domain,
+    favIconUrl: tab.favIconUrl || '',
+    audible: Boolean(tab.audible),
+    chromeMuted: Boolean(tab.mutedInfo?.muted),
+    volume: cfg.volume,
+    mono: cfg.mono,
+    altered,
+    isSoloOwner: soloState?.ownerTabId === tab.id,
+    canCapture: isCapturableUrl(tab.url)
+  };
+}
+
+async function pruneStaleTabVolumes() {
+  const [allTabs, map] = await Promise.all([chrome.tabs.query({}), getTabVolumesMap()]);
+  const openIds = new Set(allTabs.map((t) => String(t.id)));
+  const staleIds = Object.keys(map).filter((id) => !openIds.has(id));
+  if (staleIds.length === 0) return map;
+
+  for (const id of staleIds) {
+    await clearStoredTabAudio(Number(id));
+    await stopOffscreenCapture(Number(id));
+  }
+  return getTabVolumesMap();
+}
+
+async function getAudioOverview(windowId) {
+  const targetWindowId =
+    typeof windowId === 'number'
+      ? windowId
+      : (await chrome.windows.getLastFocused()).id;
+
+  const [map, windowTabs, soloState] = await Promise.all([
+    pruneStaleTabVolumes(),
+    chrome.tabs.query({ windowId: targetWindowId }),
+    getSoloState()
+  ]);
+
+  const activeRaw = windowTabs.find((t) => t.active) || null;
+  const activeTab = activeRaw ? formatTabAudioSummary(activeRaw, map, soloState) : null;
+
+  const otherTabs = windowTabs
+    .filter((t) => typeof t.id === 'number' && (!activeRaw || t.id !== activeRaw.id))
+    .map((t) => formatTabAudioSummary(t, map, soloState))
+    .filter((item) => item.altered || item.audible || item.chromeMuted)
+    .sort((a, b) => {
+      const rank = (item) => {
+        if (item.audible && item.altered) return 0;
+        if (item.audible) return 1;
+        if (item.altered) return 2;
+        return 3;
+      };
+      const diff = rank(a) - rank(b);
+      return diff !== 0 ? diff : a.index - b.index;
+    });
+
+  const allWindowSummaries = [
+    ...(activeTab ? [activeTab] : []),
+    ...otherTabs
+  ];
+  const alteredCount = allWindowSummaries.filter((t) => t.altered).length;
+  const playingCount = allWindowSummaries.filter((t) => t.audible).length;
+
+  return {
+    ok: true,
+    windowId: targetWindowId,
+    activeTab,
+    otherTabs,
+    alteredCount,
+    playingCount,
+    soloOwnerTabId: soloState?.windowId === targetWindowId ? soloState.ownerTabId : null
+  };
+}
+
+const DEFAULT_ACTION_ICONS = {
+  16: 'icons/icon16.png',
+  32: 'icons/icon32.png',
+  48: 'icons/icon48.png',
+  128: 'icons/icon128.png'
+};
+
+let mutedActionImageDataPromise = null;
+let currentActionIconMuted = null;
+
+async function buildMutedIconForSize(size) {
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  try {
+    const res = await fetch(chrome.runtime.getURL(`icons/icon${size}.png`));
+    if (res.ok) {
+      const blob = await res.blob();
+      const bitmap = await createImageBitmap(blob);
+      ctx.globalAlpha = 0.4;
+      ctx.drawImage(bitmap, 0, 0, size, size);
+      bitmap.close();
+    }
+  } catch {
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Draw crisp muted speaker + red slash centered on the toolbar icon.
+  ctx.globalAlpha = 1;
+  const s = size / 24;
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1.5, 2 * s);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  ctx.moveTo(11 * s, 5 * s);
+  ctx.lineTo(6 * s, 9 * s);
+  ctx.lineTo(3 * s, 9 * s);
+  ctx.lineTo(3 * s, 15 * s);
+  ctx.lineTo(6 * s, 15 * s);
+  ctx.lineTo(11 * s, 19 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#ef5f5f';
+  ctx.lineWidth = Math.max(2, 2.5 * s);
+  ctx.beginPath();
+  ctx.moveTo(20 * s, 8 * s);
+  ctx.lineTo(14 * s, 16 * s);
+  ctx.moveTo(14 * s, 8 * s);
+  ctx.lineTo(20 * s, 16 * s);
+  ctx.stroke();
+
+  return ctx.getImageData(0, 0, size, size);
+}
+
+async function getMutedActionImageData() {
+  if (!mutedActionImageDataPromise) {
+    mutedActionImageDataPromise = (async () => {
+      const [img16, img32] = await Promise.all([
+        buildMutedIconForSize(16),
+        buildMutedIconForSize(32)
+      ]);
+      if (!img16 || !img32) return null;
+      return { 16: img16, 32: img32 };
+    })().catch(() => {
+      mutedActionImageDataPromise = null;
+      return null;
+    });
+  }
+  return mutedActionImageDataPromise;
+}
+
+async function setActionMutedIcon(muted) {
+  if (currentActionIconMuted === muted) return;
+  try {
+    if (muted) {
+      const imageData = await getMutedActionImageData();
+      if (imageData) {
+        await chrome.action.setIcon({ imageData });
+        currentActionIconMuted = true;
+        return;
+      }
+    }
+    await chrome.action.setIcon({ path: DEFAULT_ACTION_ICONS });
+    currentActionIconMuted = false;
+  } catch {
+    // Ignore transient icon update failures.
+  }
+}
+
+async function updateActionBadge() {
+  const seq = ++badgeUpdateSeq;
+  try {
+    const [state, map] = await Promise.all([getState(), getTabVolumesMap()]);
+    if (seq !== badgeUpdateSeq) return;
+
+    if (!state.enabledTools.includes('sound-control')) {
+      await setActionMutedIcon(false);
+      await chrome.action.setBadgeText({ text: '' });
+      return;
+    }
+
+    let tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tabs.length === 0) {
+      tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    }
+    const activeTab = tabs[0];
+    if (!activeTab || typeof activeTab.id !== 'number') {
+      await setActionMutedIcon(false);
+      await chrome.action.setBadgeText({ text: '' });
+      return;
+    }
+
+    const activeCfg = map[String(activeTab.id)];
+    const isActiveMuted =
+      Boolean(activeTab.mutedInfo?.muted) || activeCfg?.volume === 0;
+
+    if (isActiveMuted) {
+      await setActionMutedIcon(true);
+      await chrome.action.setBadgeBackgroundColor({ color: '#ef5f5f' });
+      await chrome.action.setBadgeText({ text: 'MUTE' });
+      return;
+    }
+
+    await setActionMutedIcon(false);
+
+    if (activeCfg && isAlteredAudio(activeCfg)) {
+      const text =
+        activeCfg.volume === 100 && activeCfg.mono
+          ? 'MONO'
+          : String(activeCfg.volume);
+      await chrome.action.setBadgeBackgroundColor({ color: '#4f8cff' });
+      await chrome.action.setBadgeText({ text });
+      return;
+    }
+
+    const windowTabs = await chrome.tabs.query({ windowId: activeTab.windowId });
+    if (seq !== badgeUpdateSeq) return;
+    const otherAlteredCount = windowTabs.filter(
+      (t) => typeof t.id === 'number' && map[String(t.id)] && isAlteredAudio(map[String(t.id)])
+    ).length;
+
+    if (otherAlteredCount > 0) {
+      await chrome.action.setBadgeBackgroundColor({ color: '#64748b' });
+      await chrome.action.setBadgeText({ text: String(otherAlteredCount) });
+    } else {
+      await chrome.action.setBadgeText({ text: '' });
+    }
+  } catch {
+    // Ignore transient window/tab query errors during startup or window close.
+  }
 }
 
 async function syncSpotifyUnlocker(enabled) {
@@ -447,17 +944,72 @@ chrome.webNavigation.onBeforeNavigate.addListener(
   { url: [{ schemes: ['http', 'https'] }] }
 );
 
+async function handleTabRemovedAudioCleanup(tabId) {
+  await stopTabAudio(tabId);
+  const soloState = await getSoloState();
+  if (!soloState) return;
+
+  if (soloState.ownerTabId === tabId) {
+    await restoreSoloMutedTabs(soloState.mutedTabIds);
+    await setSoloState(null);
+    return;
+  }
+
+  if (soloState.mutedTabIds.includes(tabId)) {
+    const remaining = soloState.mutedTabIds.filter((id) => id !== tabId);
+    await setSoloState(
+      remaining.length > 0 ? { ...soloState, mutedTabIds: remaining } : null
+    );
+  }
+}
+
+async function handleTabUpdatedAudioSync(tabId, changeInfo) {
+  if (changeInfo.discarded === true) {
+    await stopTabAudio(tabId);
+  }
+
+  if (changeInfo.mutedInfo && typeof changeInfo.mutedInfo.muted === 'boolean') {
+    await enqueueTabVolume(tabId, () =>
+      syncCapturedTabGain(tabId, changeInfo.mutedInfo.muted)
+    );
+
+    if (changeInfo.mutedInfo.muted === false) {
+      const soloState = await getSoloState();
+      if (soloState && soloState.mutedTabIds.includes(tabId)) {
+        const remaining = soloState.mutedTabIds.filter((id) => id !== tabId);
+        await setSoloState(
+          remaining.length > 0 ? { ...soloState, mutedTabIds: remaining } : null
+        );
+      }
+    }
+  }
+
+  if (
+    changeInfo.mutedInfo !== undefined ||
+    changeInfo.audible !== undefined ||
+    changeInfo.discarded !== undefined ||
+    changeInfo.status === 'complete'
+  ) {
+    updateActionBadge();
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   enqueueQolSync();
+  updateActionBadge();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   enqueueQolSync();
+  updateActionBadge();
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.qol) {
     enqueueQolSync();
+  }
+  if (areaName === 'local' && changes.enabledTools) {
+    updateActionBadge();
   }
 });
 
@@ -467,14 +1019,22 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
+chrome.tabs.onActivated.addListener(() => {
+  updateActionBadge();
+});
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) {
+    updateActionBadge();
+  }
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
-  stopTabAudio(tabId);
+  handleTabRemovedAudioCleanup(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.discarded === true) {
-    stopTabAudio(tabId);
-  }
+  handleTabUpdatedAudioSync(tabId, changeInfo);
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -482,16 +1042,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   (async () => {
     try {
-      if (message.type === 'GET_TAB_VOLUME') {
-        const map = await getTabVolumesMap();
-        const saved = map[String(message.tabId)];
-        sendResponse({ ok: true, volume: typeof saved === 'number' ? saved : 100 });
+      if (message.type === 'GET_AUDIO_OVERVIEW') {
+        const res = await getAudioOverview(message.windowId);
+        sendResponse(res);
         return;
       }
 
-      if (message.type === 'SET_TAB_VOLUME') {
-        const res = await setTabVolume(message.tabId, message.volume);
+      if (message.type === 'GET_TAB_VOLUME') {
+        const map = await getTabVolumesMap();
+        const saved = map[String(message.tabId)] || { volume: 100, mono: false };
+        sendResponse({ ok: true, volume: saved.volume, mono: saved.mono });
+        return;
+      }
+
+      if (message.type === 'SET_TAB_VOLUME' || message.type === 'SET_TAB_AUDIO') {
+        const res = await setTabAudio(message.tabId, {
+          volume: message.volume,
+          mono: message.mono
+        });
         sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'FOCUS_AND_SET_AUDIO') {
+        await chrome.tabs.update(message.tabId, { active: true });
+        const res = await setTabAudio(message.tabId, {
+          volume: message.volume,
+          mono: message.mono
+        });
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'RESET_ALL_AUDIO') {
+        const res = await resetAllTabsAudio(message.windowId);
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'TOGGLE_SOLO') {
+        const res = await toggleSoloForTab(message.tabId);
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'TOGGLE_CHROME_MUTE') {
+        const muted = await setChromeTabMuted(message.tabId, message.muted);
+        sendResponse({ ok: true, muted });
+        return;
+      }
+
+      if (message.type === 'OFFSCREEN_STREAM_ENDED') {
+        await stopTabAudio(message.tabId);
+        sendResponse({ ok: true });
         return;
       }
 

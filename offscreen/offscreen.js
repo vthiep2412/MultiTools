@@ -1,12 +1,44 @@
 /**
- * Offscreen Web Audio pipeline for per-tab volume control (0% to 200%) without pitch shift.
+ * Offscreen Web Audio pipeline for per-tab volume control (0% to 200%) without pitch shift,
+ * automatic peak soft limiting above 100%, and optional stereo-to-mono downmix.
  */
 
 const pipelines = new Map();
 
+function clampVolume(volumePercent) {
+  return Math.max(0, Math.min(200, Math.round(Number(volumePercent) || 0)));
+}
+
 function clampGain(volumePercent) {
-  const clamped = Math.max(0, Math.min(200, Number(volumePercent) || 0));
-  return clamped / 100;
+  return clampVolume(volumePercent) / 100;
+}
+
+function applyAudioNodes(entry, volumePercent, mono) {
+  const volume = clampVolume(volumePercent);
+  const now = entry.audioCtx.currentTime;
+
+  entry.monoNode.channelInterpretation = 'speakers';
+  if (mono) {
+    entry.monoNode.channelCount = 1;
+    entry.monoNode.channelCountMode = 'explicit';
+  } else {
+    entry.monoNode.channelCount = 2;
+    entry.monoNode.channelCountMode = 'max';
+  }
+
+  entry.gainNode.gain.setTargetAtTime(clampGain(volume), now, 0.015);
+
+  if (volume > 100) {
+    entry.limiterNode.threshold.setValueAtTime(-1, now);
+    entry.limiterNode.knee.setValueAtTime(6, now);
+    entry.limiterNode.ratio.setValueAtTime(20, now);
+  } else {
+    entry.limiterNode.threshold.setValueAtTime(0, now);
+    entry.limiterNode.knee.setValueAtTime(0, now);
+    entry.limiterNode.ratio.setValueAtTime(1, now);
+  }
+  entry.limiterNode.attack.setValueAtTime(0.002, now);
+  entry.limiterNode.release.setValueAtTime(0.08, now);
 }
 
 async function stopTabPipeline(tabId) {
@@ -15,11 +47,12 @@ async function stopTabPipeline(tabId) {
 
   pipelines.delete(tabId);
 
-  try {
-    entry.source.disconnect();
-    entry.gainNode.disconnect();
-  } catch {
-    // Ignore disconnect errors if already closed.
+  for (const node of [entry.source, entry.monoNode, entry.gainNode, entry.limiterNode]) {
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore disconnect errors if already closed.
+    }
   }
 
   for (const track of entry.stream.getTracks()) {
@@ -39,9 +72,9 @@ async function stopTabPipeline(tabId) {
   return pipelines.size;
 }
 
-async function startTabPipeline(tabId, streamId, volumePercent) {
+async function startTabPipeline(tabId, streamId, volumePercent, mono = false) {
   if (pipelines.has(tabId)) {
-    updateTabVolume(tabId, volumePercent);
+    updateTabConfig(tabId, volumePercent, mono);
     return;
   }
 
@@ -61,27 +94,35 @@ async function startTabPipeline(tabId, streamId, volumePercent) {
   }
 
   const source = audioCtx.createMediaStreamSource(stream);
+  const monoNode = audioCtx.createGain();
   const gainNode = audioCtx.createGain();
+  const limiterNode = audioCtx.createDynamicsCompressor();
+
+  const entry = { audioCtx, source, monoNode, gainNode, limiterNode, stream };
   gainNode.gain.value = clampGain(volumePercent);
+  applyAudioNodes(entry, volumePercent, Boolean(mono));
 
-  source.connect(gainNode);
-  gainNode.connect(audioCtx.destination);
+  source.connect(monoNode);
+  monoNode.connect(gainNode);
+  gainNode.connect(limiterNode);
+  limiterNode.connect(audioCtx.destination);
 
-  pipelines.set(tabId, { audioCtx, source, gainNode, stream });
+  pipelines.set(tabId, entry);
 
   for (const track of stream.getTracks()) {
     track.addEventListener('ended', () => {
+      if (!pipelines.has(tabId)) return;
       stopTabPipeline(tabId);
+      chrome.runtime.sendMessage({ type: 'OFFSCREEN_STREAM_ENDED', tabId }).catch(() => {});
     });
   }
 }
 
-function updateTabVolume(tabId, volumePercent) {
+function updateTabConfig(tabId, volumePercent, mono = false) {
   const entry = pipelines.get(tabId);
   if (!entry) return false;
 
-  const targetGain = clampGain(volumePercent);
-  entry.gainNode.gain.setTargetAtTime(targetGain, entry.audioCtx.currentTime, 0.015);
+  applyAudioNodes(entry, volumePercent, Boolean(mono));
   return true;
 }
 
@@ -91,13 +132,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     try {
       if (message.type === 'START_CAPTURE') {
-        await startTabPipeline(message.tabId, message.streamId, message.volume);
+        await startTabPipeline(message.tabId, message.streamId, message.volume, message.mono);
         sendResponse({ ok: true, hasStream: true });
         return;
       }
 
       if (message.type === 'UPDATE_VOLUME') {
-        const hasStream = updateTabVolume(message.tabId, message.volume);
+        const hasStream = updateTabConfig(message.tabId, message.volume, message.mono);
         sendResponse({ ok: true, hasStream });
         return;
       }
