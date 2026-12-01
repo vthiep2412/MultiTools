@@ -15,6 +15,7 @@
         <nav class="nav-list" aria-label="Settings sections">
           <button class="nav-item active" type="button" data-tab="arrange">Tools Arrange</button>
           <button class="nav-item" type="button" data-tab="qol">QOL</button>
+          <button class="nav-item" type="button" data-tab="protection">Protection</button>
         </nav>
       </div>
       <div class="sidebar-bottom">
@@ -72,6 +73,27 @@
             </div>
             <span class="switch">
               <input id="tabFreezeToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section id="tab-protection" class="tab-panel" hidden>
+        <header class="panel-header">
+          <h1>Protection</h1>
+          <p>Security guards that inspect pages before opening.</p>
+        </header>
+
+        <div class="qol-list">
+          <label class="qol-card" for="unicodeWarningToggle">
+            <div class="qol-info">
+              <div class="qol-title">Unicode Domain Warning</div>
+              <div class="qol-desc">Show a full-screen warning before entering Punycode, non-ASCII, or reverse-Unicode lookalike domains.</div>
+              <div id="protectionNotice" class="qol-notice" hidden></div>
+            </div>
+            <span class="switch">
+              <input id="unicodeWarningToggle" type="checkbox">
               <span class="slider"></span>
             </span>
           </label>

@@ -15,7 +15,8 @@
     "tabCapture",
     "offscreen",
     "scripting",
-    "contextMenus"
+    "contextMenus",
+    "webNavigation"
   ],
   "host_permissions": [
     "*://*/*"

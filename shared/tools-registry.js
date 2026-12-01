@@ -32,6 +32,9 @@ export const DEFAULT_STATE = {
     spotifyUnlocker: false,
     tabFreezeMenu: false
   },
+  protection: {
+    unicodeDomainWarning: true
+  },
   theme: 'dark'
 };
 
@@ -70,6 +73,8 @@ export function normalizeState(raw = {}) {
   }
 
   const rawQol = raw.qol && typeof raw.qol === 'object' ? raw.qol : {};
+  const rawProtection =
+    raw.protection && typeof raw.protection === 'object' ? raw.protection : {};
   const theme = raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark';
 
   return {
@@ -79,12 +84,24 @@ export function normalizeState(raw = {}) {
       spotifyUnlocker: Boolean(rawQol.spotifyUnlocker),
       tabFreezeMenu: Boolean(rawQol.tabFreezeMenu)
     },
+    protection: {
+      unicodeDomainWarning:
+        rawProtection.unicodeDomainWarning === undefined
+          ? true
+          : Boolean(rawProtection.unicodeDomainWarning)
+    },
     theme
   };
 }
 
 export async function getState() {
-  const raw = await chrome.storage.local.get(['enabledTools', 'availableTools', 'qol', 'theme']);
+  const raw = await chrome.storage.local.get([
+    'enabledTools',
+    'availableTools',
+    'qol',
+    'protection',
+    'theme'
+  ]);
   return normalizeState(raw);
 }
 
@@ -93,7 +110,10 @@ export async function saveState(partial) {
   const merged = normalizeState({
     ...current,
     ...partial,
-    qol: partial.qol ? { ...current.qol, ...partial.qol } : current.qol
+    qol: partial.qol ? { ...current.qol, ...partial.qol } : current.qol,
+    protection: partial.protection
+      ? { ...current.protection, ...partial.protection }
+      : current.protection
   });
   await chrome.storage.local.set(merged);
   return merged;

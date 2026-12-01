@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Unicode Domain Warning — Multitools</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="unicode-warning.css">
+</head>
+<body>
+  <main class="warning-shell">
+    <section class="warning-card" role="alertdialog" aria-labelledby="warningTitle" aria-describedby="warningDesc">
+      <div class="extension-banner">
+        <img class="extension-icon" src="../icons/icon48.png" alt="Multitools icon">
+        <span class="extension-name">Blocked by Multitools Protection</span>
+      </div>
+
+      <div class="title-row">
+        <span class="shield-badge" aria-hidden="true">!</span>
+        <div>
+          <h1 id="warningTitle">Unicode Domain Warning</h1>
+          <p id="warningDesc">This website address uses Unicode or bidirectional characters that can spoof another domain.</p>
+        </div>
+      </div>
+
+      <div id="reasonPill" class="reason-pill" hidden></div>
+
+      <div class="domain-grid">
+        <div class="domain-box">
+          <div class="domain-label">Current domain</div>
+          <div id="currentDomainValue" class="domain-value"></div>
+        </div>
+        <div class="domain-box actual">
+          <div class="domain-label">Actual domain</div>
+          <div id="actualDomainValue" class="domain-value mono"></div>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button id="closeTabBtn" class="btn btn-primary" type="button">Close Tab</button>
+        <button id="enterBtn" class="btn btn-danger" type="button">Enter</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="confirmModal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h2 id="modalTitle">Confirm Entry</h2>
+      <p class="modal-text">
+        You are about to open <strong id="modalActualDomain" class="mono"></strong> for this browser session.
+        Verify the actual domain above before continuing.
+      </p>
+      <div class="modal-actions">
+        <button id="cancelModalBtn" class="btn btn-secondary" type="button">Go Back</button>
+        <button id="confirmEnterBtn" class="btn btn-danger" type="button">Confirm &amp; Enter</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="unicode-warning.js"></script>
+</body>
+</html>

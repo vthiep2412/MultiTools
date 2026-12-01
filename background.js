@@ -1,6 +1,8 @@
 import { getState } from './shared/tools-registry.js';
+import { inspectUrlDomain } from './shared/punycode.js';
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
+const WARNING_PATH = 'protection/unicode-warning.html';
 const SPOTIFY_SCRIPT_ID = 'spotify-unlocker';
 const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
 const MENU_FREEZE_THIS = 'freeze-this-tab';
@@ -386,6 +388,65 @@ async function freezeSingleTab(tab) {
   }
 }
 
+async function getAllowedUnicodeDomains() {
+  const data = await chrome.storage.session.get('allowedUnicodeDomains');
+  return Array.isArray(data.allowedUnicodeDomains) ? data.allowedUnicodeDomains : [];
+}
+
+async function allowUnicodeDomainForSession(domain) {
+  const normalized = String(domain || '').toLowerCase().trim();
+  if (!normalized) return;
+  const list = await getAllowedUnicodeDomains();
+  if (!list.includes(normalized)) {
+    list.push(normalized);
+    await chrome.storage.session.set({ allowedUnicodeDomains: list });
+  }
+}
+
+function buildWarningPageUrl(targetUrl, check) {
+  const warningUrl = new URL(chrome.runtime.getURL(WARNING_PATH));
+  warningUrl.searchParams.set('target', targetUrl);
+  warningUrl.searchParams.set('current', check.currentDomain);
+  warningUrl.searchParams.set('actual', check.actualDomain);
+  warningUrl.searchParams.set('reasons', check.reasons.join(', '));
+  return warningUrl.toString();
+}
+
+function isValidHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+chrome.webNavigation.onBeforeNavigate.addListener(
+  async (details) => {
+    if (details.frameId !== 0 || details.tabId < 0) return;
+    if (details.frameType && details.frameType !== 'outermost_frame') return;
+    if (!isValidHttpUrl(details.url)) return;
+
+    const state = await getState();
+    if (!state.protection.unicodeDomainWarning) return;
+
+    const check = inspectUrlDomain(details.url);
+    if (!check.suspicious) return;
+
+    const allowed = await getAllowedUnicodeDomains();
+    if (allowed.includes(check.actualDomain)) return;
+
+    try {
+      await chrome.tabs.update(details.tabId, {
+        url: buildWarningPageUrl(details.url, check)
+      });
+    } catch {
+      // Ignore if tab closed before redirect.
+    }
+  },
+  { url: [{ schemes: ['http', 'https'] }] }
+);
+
 chrome.runtime.onInstalled.addListener(() => {
   enqueueQolSync();
 });
@@ -416,7 +477,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.target === 'offscreen') return false;
 
   (async () => {
@@ -437,6 +498,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (message.type === 'SYNC_QOL') {
         const res = await enqueueQolSync();
         sendResponse({ ok: true, ...res });
+        return;
+      }
+
+      if (message.type === 'ALLOW_UNICODE_DOMAIN') {
+        if (!isValidHttpUrl(message.targetUrl)) {
+          sendResponse({ ok: false, error: 'Invalid target URL.' });
+          return;
+        }
+        const check = inspectUrlDomain(message.targetUrl);
+        await allowUnicodeDomainForSession(check.actualDomain || message.domain);
+        const tabId = sender.tab?.id;
+        if (typeof tabId === 'number') {
+          await chrome.tabs.update(tabId, { url: message.targetUrl });
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (message.type === 'CLOSE_WARNING_TAB') {
+        const tabId = sender.tab?.id;
+        if (typeof tabId === 'number') {
+          await chrome.tabs.remove(tabId);
+        }
+        sendResponse({ ok: true });
         return;
       }
 

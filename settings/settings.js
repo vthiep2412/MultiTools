@@ -9,7 +9,8 @@ import {
 const navButtons = Array.from(document.querySelectorAll('.nav-item'));
 const tabPanels = {
   arrange: document.getElementById('tab-arrange'),
-  qol: document.getElementById('tab-qol')
+  qol: document.getElementById('tab-qol'),
+  protection: document.getElementById('tab-protection')
 };
 
 const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -21,6 +22,8 @@ const availableCountEl = document.getElementById('availableCount');
 const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
 const tabFreezeNotice = document.getElementById('tabFreezeNotice');
+const unicodeWarningToggle = document.getElementById('unicodeWarningToggle');
+const protectionNotice = document.getElementById('protectionNotice');
 
 let currentState = null;
 let draggedToolId = null;
@@ -237,6 +240,7 @@ function renderQolSwitches() {
   if (!currentState) return;
   spotifyToggle.checked = currentState.qol.spotifyUnlocker;
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
+  unicodeWarningToggle.checked = currentState.protection.unicodeDomainWarning;
 }
 
 spotifyToggle.addEventListener('change', async () => {
@@ -273,6 +277,18 @@ tabFreezeToggle.addEventListener('change', async () => {
   }
 });
 
+unicodeWarningToggle.addEventListener('change', async () => {
+  protectionNotice.hidden = true;
+  try {
+    currentState = await saveState({
+      protection: { unicodeDomainWarning: unicodeWarningToggle.checked }
+    });
+  } catch {
+    protectionNotice.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
+    protectionNotice.hidden = false;
+  }
+});
+
 bindDropzone(enabledListEl, 'enabled');
 bindDropzone(availableListEl, 'available');
 
@@ -288,7 +304,7 @@ async function init() {
 
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== 'local') return;
-  if (changes.enabledTools || changes.availableTools || changes.qol) {
+  if (changes.enabledTools || changes.availableTools || changes.qol || changes.protection) {
     currentState = await getState();
     renderArrangeLists();
     renderQolSwitches();
