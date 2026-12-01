@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multitools Settings</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">Multitools</div>
+        <nav class="nav-list" aria-label="Settings sections">
+          <button class="nav-item active" type="button" data-tab="arrange">Tools Arrange</button>
+          <button class="nav-item" type="button" data-tab="qol">QOL</button>
+        </nav>
+      </div>
+      <div class="sidebar-bottom">
+        <button id="themeToggleBtn" class="icon-btn theme-btn" type="button"></button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <section id="tab-arrange" class="tab-panel active">
+        <header class="panel-header">
+          <h1>Tools Arrange</h1>
+          <p>Drag tools into the Enabled area to show and order them in the popup, or move them back to remove.</p>
+        </header>
+
+        <div class="arrange-section">
+          <div class="section-title-row">
+            <h2>Enabled</h2>
+            <span id="enabledCount" class="count-pill">0</span>
+          </div>
+          <div id="enabledList" class="tool-dropzone" data-zone="enabled"></div>
+        </div>
+
+        <div class="arrange-section">
+          <div class="section-title-row">
+            <h2>Available</h2>
+            <span id="availableCount" class="count-pill">0</span>
+          </div>
+          <div id="availableList" class="tool-dropzone" data-zone="available"></div>
+        </div>
+      </section>
+
+      <section id="tab-qol" class="tab-panel" hidden>
+        <header class="panel-header">
+          <h1>QOL</h1>
+          <p>Quality-of-life switches for your browser.</p>
+        </header>
+
+        <div class="qol-list">
+          <label class="qol-card" for="spotifyUnlockerToggle">
+            <div class="qol-info">
+              <div class="qol-title">Spotify Unlocker</div>
+              <div class="qol-desc">Hide Spotify Premium upsell overlays in the web player and Picture-in-Picture miniplayer.</div>
+            </div>
+            <span class="switch">
+              <input id="spotifyUnlockerToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <label class="qol-card" for="tabFreezeToggle">
+            <div class="qol-info">
+              <div class="qol-title">Tab Freeze / Unload</div>
+              <div class="qol-desc">Enable Freeze / Unload in the browser tab right-click menu to release memory on unused tabs.</div>
+              <div id="tabFreezeNotice" class="qol-notice" hidden></div>
+            </div>
+            <span class="switch">
+              <input id="tabFreezeToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="settings.js"></script>
+</body>
+</html>
