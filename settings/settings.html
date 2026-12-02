@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Multitools Settings</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="settings.css">
 </head>
@@ -11,7 +12,10 @@
   <div class="layout">
     <aside class="sidebar">
       <div class="sidebar-top">
-        <div class="brand">Multitools</div>
+        <div class="brand">
+          <img class="brand-icon" src="../icons/icon.svg" alt="" width="24" height="24">
+          <span>MultiTools</span>
+        </div>
         <nav class="nav-list" aria-label="Settings sections">
           <button class="nav-item active" type="button" data-tab="arrange">Tools Arrange</button>
           <button class="nav-item" type="button" data-tab="qol">QOL</button>
@@ -82,21 +86,125 @@
       <section id="tab-protection" class="tab-panel" hidden>
         <header class="panel-header">
           <h1>Protection</h1>
-          <p>Security guards that inspect pages before opening.</p>
+          <p>Privacy and security guards that protect pages, credentials, and your browser profile.</p>
         </header>
 
-        <div class="qol-list">
-          <label class="qol-card" for="unicodeWarningToggle">
-            <div class="qol-info">
-              <div class="qol-title">Unicode Domain Warning</div>
-              <div class="qol-desc">Show a full-screen warning before entering Punycode, non-ASCII, or reverse-Unicode lookalike domains.</div>
-              <div id="protectionNotice" class="qol-notice" hidden></div>
+        <div id="protectionNotice" class="protection-global-notice" hidden></div>
+
+        <div class="protection-section">
+          <div class="section-title-row">
+            <h2>Fingerprint Blending</h2>
+          </div>
+
+          <div class="protection-card">
+            <div class="protection-card-top">
+              <div>
+                <div class="qol-title">Fingerprint Protection</div>
+                <div class="qol-desc">Normalize identifying browser details so your profile blends in with common desktop users.</div>
+              </div>
+              <div id="fpModeGroup" class="segmented-group" role="radiogroup" aria-label="Fingerprint Protection Mode">
+                <button type="button" class="seg-btn" data-fp-mode="off">Off</button>
+                <button type="button" class="seg-btn" data-fp-mode="standard">Standard</button>
+                <button type="button" class="seg-btn" data-fp-mode="strict">Strict</button>
+                <button type="button" class="seg-btn" data-fp-mode="custom">Custom</button>
+              </div>
             </div>
-            <span class="switch">
-              <input id="unicodeWarningToggle" type="checkbox">
-              <span class="slider"></span>
-            </span>
-          </label>
+
+            <div id="fpModeBanner" class="mode-banner"></div>
+
+            <div id="fpCustomPanel" class="fp-custom-panel" hidden>
+              <div class="fp-custom-header">
+                <span class="fp-custom-subtitle">Custom Shield Options</span>
+                <button id="fpResetBtn" type="button" class="row-btn">Reset to Standard</button>
+              </div>
+              <div id="fpOptionsList" class="fp-options-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="protection-section">
+          <div class="section-title-row">
+            <h2>Page &amp; Input Guards</h2>
+          </div>
+
+          <div class="qol-list">
+            <label class="qol-card" for="unicodeWarningToggle">
+              <div class="qol-info">
+                <div class="qol-title">Unicode Domain Warning</div>
+                <div class="qol-desc">Show a full-screen warning before entering Punycode, non-ASCII, or reverse-Unicode lookalike domains.</div>
+              </div>
+              <span class="switch">
+                <input id="unicodeWarningToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="clipboardGuardToggle">
+              <div class="qol-info">
+                <div class="qol-title">Clipboard &amp; Hidden-Text Copy Guard</div>
+                <div class="qol-desc">Alert when a page alters highlighted text on copy or embeds hidden characters inside your selection.</div>
+              </div>
+              <span class="switch">
+                <input id="clipboardGuardToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="crossOriginFormToggle">
+              <div class="qol-info">
+                <div class="qol-title">Cross-Origin Credential Form Guard</div>
+                <div class="qol-desc">Warn before submitting password or payment forms to a different root domain.</div>
+              </div>
+              <span class="switch">
+                <input id="crossOriginFormToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="secretPasteToggle">
+              <div class="qol-info">
+                <div class="qol-title">Secret &amp; API-Key Paste Guard</div>
+                <div class="qol-desc">Ask for confirmation before pasting private keys, API tokens, or secret credentials into untrusted sites.</div>
+              </div>
+              <span class="switch">
+                <input id="secretPasteToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="fullscreenLoginToggle">
+              <div class="qol-info">
+                <div class="qol-title">Fullscreen Login Spoof Guard</div>
+                <div class="qol-desc">Display a persistent warning bar if a page enters fullscreen while showing a password prompt.</div>
+              </div>
+              <span class="switch">
+                <input id="fullscreenLoginToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="protection-section">
+          <div class="section-title-row">
+            <h2>Trusted Sites</h2>
+            <span id="allowlistCount" class="count-pill">0</span>
+          </div>
+
+          <div class="protection-card">
+            <div class="qol-desc">Sites listed here bypass fingerprint blending and page input guards. Open tabs should be reloaded after changes.</div>
+            <div class="allowlist-input-row">
+              <input id="allowlistInput" class="text-input" type="text" placeholder="example.com" aria-label="Domain to trust">
+              <button id="addAllowlistBtn" type="button" class="row-btn primary">Add Site</button>
+            </div>
+            <div id="allowlistNotice" class="qol-notice" hidden></div>
+            <div id="allowlistChips" class="chip-list"></div>
+
+            <div id="formTargetsRow" class="form-targets-row" hidden>
+              <span id="formTargetsCount" class="qol-desc"></span>
+              <button id="clearFormTargetsBtn" type="button" class="row-btn danger">Clear Allowed Form Targets</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>

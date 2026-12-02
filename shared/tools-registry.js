@@ -25,6 +25,187 @@ export const TOOLS = [
 
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((tool) => [tool.id, tool]));
 
+export const FINGERPRINT_MODES = ['off', 'standard', 'strict', 'custom'];
+
+export const FINGERPRINT_OPTION_META = [
+  {
+    key: 'navigatorClamp',
+    label: 'Hardware & Battery Blending',
+    description: 'Normalize CPU core count, touch points, network hint, and report a static 100% desktop battery state.',
+    risk: 'safe',
+    flagFile: 'content/fp-flags/navigator.js'
+  },
+  {
+    key: 'mediaDevicesMask',
+    label: 'Media Device Count Masking',
+    description: 'Return a generic 1-mic / 1-speaker / 1-camera stub until camera or microphone permission is granted.',
+    risk: 'safe',
+    flagFile: 'content/fp-flags/media-devices.js'
+  },
+  {
+    key: 'webrtcIpGuard',
+    label: 'WebRTC Local Candidate Guard',
+    description: 'Strip private and local mDNS ICE candidates from WebRTC session descriptions and candidate events.',
+    risk: 'safe',
+    flagFile: 'content/fp-flags/webrtc.js'
+  },
+  {
+    key: 'screenNormalize',
+    label: 'Screen Depth & Chrome Alignment',
+    description: 'Normalize color/pixel depth to 24-bit and align taskbar/window chrome dimensions without changing viewport size.',
+    risk: 'safe',
+    flagFile: 'content/fp-flags/screen.js'
+  },
+  {
+    key: 'webglNormalize',
+    label: 'WebGL GPU Profile Blending',
+    description: 'Report a common OS-matched GPU vendor/renderer string and cap noisy shader limits.',
+    risk: 'moderate',
+    flagFile: 'content/fp-flags/webgl.js'
+  },
+  {
+    key: 'canvasFarble',
+    label: 'Session-Consistent Canvas Farbling',
+    description: 'Apply deterministic 1-bit pixel perturbation per site and browser session on Canvas readbacks.',
+    risk: 'moderate',
+    flagFile: 'content/fp-flags/canvas.js'
+  },
+  {
+    key: 'audioFarble',
+    label: 'Session-Consistent Audio Farbling',
+    description: 'Apply deterministic inaudible micro-offsets per site and browser session on AudioContext readbacks.',
+    risk: 'moderate',
+    flagFile: 'content/fp-flags/audio.js'
+  },
+  {
+    key: 'screenResolutionClamp',
+    label: 'Screen Resolution Bucketing',
+    description: 'Clamp screen.width and screen.height to 1920x1080. May affect responsive fullscreen layouts.',
+    risk: 'risky',
+    flagFile: 'content/fp-flags/screen-res.js'
+  },
+  {
+    key: 'fontRestrict',
+    label: 'Local Font Probing Restriction',
+    description: 'Restrict document.fonts probing to core system fonts and site-loaded @font-face fonts. May alter typography.',
+    risk: 'risky',
+    flagFile: 'content/fp-flags/fonts.js'
+  }
+];
+
+export const FINGERPRINT_PRESETS = {
+  off: {
+    navigatorClamp: false,
+    mediaDevicesMask: false,
+    webrtcIpGuard: false,
+    screenNormalize: false,
+    webglNormalize: false,
+    canvasFarble: false,
+    audioFarble: false,
+    screenResolutionClamp: false,
+    fontRestrict: false
+  },
+  standard: {
+    navigatorClamp: true,
+    mediaDevicesMask: true,
+    webrtcIpGuard: true,
+    screenNormalize: true,
+    webglNormalize: true,
+    canvasFarble: true,
+    audioFarble: true,
+    screenResolutionClamp: false,
+    fontRestrict: false
+  },
+  strict: {
+    navigatorClamp: true,
+    mediaDevicesMask: true,
+    webrtcIpGuard: true,
+    screenNormalize: true,
+    webglNormalize: true,
+    canvasFarble: true,
+    audioFarble: true,
+    screenResolutionClamp: true,
+    fontRestrict: true
+  }
+};
+
+export function resolveFingerprintOptions(protection = {}) {
+  const mode = FINGERPRINT_MODES.includes(protection.fingerprintMode)
+    ? protection.fingerprintMode
+    : 'standard';
+
+  if (mode !== 'custom') {
+    return { ...FINGERPRINT_PRESETS[mode] };
+  }
+
+  const rawOpts =
+    protection.fingerprintOptions && typeof protection.fingerprintOptions === 'object'
+      ? protection.fingerprintOptions
+      : {};
+  const resolved = {};
+  for (const meta of FINGERPRINT_OPTION_META) {
+    resolved[meta.key] =
+      rawOpts[meta.key] === undefined
+        ? FINGERPRINT_PRESETS.standard[meta.key]
+        : Boolean(rawOpts[meta.key]);
+  }
+  return resolved;
+}
+
+/**
+ * Normalizes a user-supplied domain or URL into an ASCII lowercase hostname without port.
+ */
+export function normalizeDomainEntry(raw) {
+  let text = String(raw || '').trim().toLowerCase();
+  if (!text) return '';
+  text = text.replace(/^\*\./, '');
+  if (!/^[a-z]+:\/\//i.test(text)) {
+    text = `https://${text}`;
+  }
+  try {
+    const parsed = new URL(text);
+    const host = parsed.hostname.replace(/\.+$/, '');
+    if (!host || host.includes('*') || host.includes(' ')) return '';
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+function normalizeDomainList(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    const host = normalizeDomainEntry(item);
+    if (host && !seen.has(host)) {
+      seen.add(host);
+      result.push(host);
+    }
+  }
+  return result;
+}
+
+function normalizeFormTargets(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const parts = item.split('->');
+    if (parts.length !== 2) continue;
+    const source = normalizeDomainEntry(parts[0]);
+    const target = normalizeDomainEntry(parts[1]);
+    if (!source || !target) continue;
+    const key = `${source}->${target}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
 export const DEFAULT_STATE = {
   enabledTools: [],
   availableTools: TOOLS.map((tool) => tool.id),
@@ -33,7 +214,15 @@ export const DEFAULT_STATE = {
     tabFreezeMenu: false
   },
   protection: {
-    unicodeDomainWarning: true
+    unicodeDomainWarning: true,
+    fingerprintMode: 'standard',
+    fingerprintOptions: { ...FINGERPRINT_PRESETS.standard },
+    clipboardCopyGuard: true,
+    crossOriginFormGuard: true,
+    secretPasteGuard: false,
+    fullscreenLoginGuard: false,
+    protectionAllowlist: [],
+    allowedFormTargets: []
   },
   theme: 'dark'
 };
@@ -77,6 +266,22 @@ export function normalizeState(raw = {}) {
     raw.protection && typeof raw.protection === 'object' ? raw.protection : {};
   const theme = raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark';
 
+  const fingerprintMode = FINGERPRINT_MODES.includes(rawProtection.fingerprintMode)
+    ? rawProtection.fingerprintMode
+    : 'standard';
+
+  const rawFpOpts =
+    rawProtection.fingerprintOptions && typeof rawProtection.fingerprintOptions === 'object'
+      ? rawProtection.fingerprintOptions
+      : {};
+  const fingerprintOptions = {};
+  for (const meta of FINGERPRINT_OPTION_META) {
+    fingerprintOptions[meta.key] =
+      rawFpOpts[meta.key] === undefined
+        ? FINGERPRINT_PRESETS.standard[meta.key]
+        : Boolean(rawFpOpts[meta.key]);
+  }
+
   return {
     enabledTools,
     availableTools,
@@ -88,7 +293,21 @@ export function normalizeState(raw = {}) {
       unicodeDomainWarning:
         rawProtection.unicodeDomainWarning === undefined
           ? true
-          : Boolean(rawProtection.unicodeDomainWarning)
+          : Boolean(rawProtection.unicodeDomainWarning),
+      fingerprintMode,
+      fingerprintOptions,
+      clipboardCopyGuard:
+        rawProtection.clipboardCopyGuard === undefined
+          ? true
+          : Boolean(rawProtection.clipboardCopyGuard),
+      crossOriginFormGuard:
+        rawProtection.crossOriginFormGuard === undefined
+          ? true
+          : Boolean(rawProtection.crossOriginFormGuard),
+      secretPasteGuard: Boolean(rawProtection.secretPasteGuard),
+      fullscreenLoginGuard: Boolean(rawProtection.fullscreenLoginGuard),
+      protectionAllowlist: normalizeDomainList(rawProtection.protectionAllowlist),
+      allowedFormTargets: normalizeFormTargets(rawProtection.allowedFormTargets)
     },
     theme
   };
@@ -107,13 +326,24 @@ export async function getState() {
 
 export async function saveState(partial) {
   const current = await getState();
+  const nextProtection = partial.protection
+    ? {
+        ...current.protection,
+        ...partial.protection,
+        fingerprintOptions: partial.protection.fingerprintOptions
+          ? {
+              ...current.protection.fingerprintOptions,
+              ...partial.protection.fingerprintOptions
+            }
+          : current.protection.fingerprintOptions
+      }
+    : current.protection;
+
   const merged = normalizeState({
     ...current,
     ...partial,
     qol: partial.qol ? { ...current.qol, ...partial.qol } : current.qol,
-    protection: partial.protection
-      ? { ...current.protection, ...partial.protection }
-      : current.protection
+    protection: nextProtection
   });
   await chrome.storage.local.set(merged);
   return merged;

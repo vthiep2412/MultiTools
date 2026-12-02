@@ -1,14 +1,24 @@
-import { getState } from './shared/tools-registry.js';
+import {
+  FINGERPRINT_OPTION_META,
+  getState,
+  normalizeDomainEntry,
+  resolveFingerprintOptions,
+  saveState
+} from './shared/tools-registry.js';
 import { inspectUrlDomain } from './shared/punycode.js';
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 const WARNING_PATH = 'protection/unicode-warning.html';
 const SPOTIFY_SCRIPT_ID = 'spotify-unlocker';
 const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
+const FP_SHIELD_SCRIPT_ID = 'fingerprint-shield';
+const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
+const WEB_MATCHES = ['http://*/*', 'https://*/*'];
 const MENU_FREEZE_THIS = 'freeze-this-tab';
 
 let offscreenCreating = null;
 let qolSyncQueue = Promise.resolve();
+let protectionSyncQueue = Promise.resolve();
 let sessionAudioQueue = Promise.resolve();
 let badgeUpdateSeq = 0;
 const tabVolumeQueues = new Map();
@@ -994,19 +1004,112 @@ async function handleTabUpdatedAudioSync(tabId, changeInfo) {
   }
 }
 
+async function ensureFpSessionSeed() {
+  const data = await chrome.storage.session.get('fpSessionSeed');
+  if (typeof data.fpSessionSeed === 'string' && data.fpSessionSeed.length > 0) {
+    return data.fpSessionSeed;
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const seed = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  await chrome.storage.session.set({ fpSessionSeed: seed });
+  return seed;
+}
+
+function buildAllowlistExcludeMatches(allowlist) {
+  const patterns = new Set();
+  for (const raw of allowlist || []) {
+    const host = normalizeDomainEntry(raw);
+    if (!host || host.includes(':') || host.includes('[')) continue;
+    patterns.add(`*://${host}/*`);
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host !== 'localhost') {
+      patterns.add(`*://*.${host}/*`);
+    }
+  }
+  return Array.from(patterns);
+}
+
+async function replaceDynamicContentScript(id, definition) {
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+  if (existing.length > 0) {
+    await chrome.scripting.unregisterContentScripts({ ids: [id] });
+  }
+  if (definition) {
+    await chrome.scripting.registerContentScripts([{ id, ...definition }]);
+  }
+}
+
+function enqueueProtectionSync() {
+  const run = protectionSyncQueue.then(async () => {
+    await ensureFpSessionSeed();
+    const state = await getState();
+    const p = state.protection;
+    const fpOptions = resolveFingerprintOptions(p);
+    const flagFiles = FINGERPRINT_OPTION_META.filter((m) => fpOptions[m.key]).map((m) => m.flagFile);
+    const excludeMatches = buildAllowlistExcludeMatches(p.protectionAllowlist);
+
+    const fpDefinition =
+      flagFiles.length > 0
+        ? {
+            matches: WEB_MATCHES,
+            excludeMatches,
+            js: [...flagFiles, 'content/fingerprint-shield.js'],
+            runAt: 'document_start',
+            world: 'MAIN',
+            allFrames: true,
+            matchOriginAsFallback: true
+          }
+        : null;
+
+    const guardsNeeded =
+      flagFiles.length > 0 ||
+      p.clipboardCopyGuard ||
+      p.crossOriginFormGuard ||
+      p.secretPasteGuard ||
+      p.fullscreenLoginGuard;
+
+    const guardsDefinition = guardsNeeded
+      ? {
+          matches: WEB_MATCHES,
+          excludeMatches,
+          js: ['content/protection-guards.js'],
+          runAt: 'document_start',
+          world: 'ISOLATED',
+          allFrames: true,
+          matchOriginAsFallback: true
+        }
+      : null;
+
+    await replaceDynamicContentScript(FP_SHIELD_SCRIPT_ID, fpDefinition);
+    await replaceDynamicContentScript(PROTECTION_GUARDS_SCRIPT_ID, guardsDefinition);
+    return { ok: true };
+  });
+
+  protectionSyncQueue = run.catch((err) => {
+    console.error('[Multitools] Protection sync error:', err);
+    return { ok: false, error: err?.message || String(err) };
+  });
+  return protectionSyncQueue;
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   enqueueQolSync();
+  enqueueProtectionSync();
   updateActionBadge();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   enqueueQolSync();
+  enqueueProtectionSync();
   updateActionBadge();
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.qol) {
     enqueueQolSync();
+  }
+  if (areaName === 'local' && changes.protection) {
+    enqueueProtectionSync();
   }
   if (areaName === 'local' && changes.enabledTools) {
     updateActionBadge();
@@ -1101,6 +1204,56 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.type === 'SYNC_QOL') {
         const res = await enqueueQolSync();
         sendResponse({ ok: true, ...res });
+        return;
+      }
+
+      if (message.type === 'SYNC_PROTECTION') {
+        const res = await enqueueProtectionSync();
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'SET_SITE_TRUST') {
+        const host = normalizeDomainEntry(message.hostname);
+        if (!host) {
+          sendResponse({ ok: false, error: 'Invalid site hostname.' });
+          return;
+        }
+        const state = await getState();
+        const currentList = state.protection.protectionAllowlist || [];
+        const trusted = Boolean(message.trusted);
+        const nextList = trusted
+          ? Array.from(new Set([...currentList, host]))
+          : currentList.filter((item) => item !== host);
+        const saved = await saveState({
+          protection: { protectionAllowlist: nextList }
+        });
+        await enqueueProtectionSync();
+        sendResponse({
+          ok: true,
+          hostname: host,
+          trusted,
+          allowlist: saved.protection.protectionAllowlist
+        });
+        return;
+      }
+
+      if (message.type === 'ALLOW_FORM_TARGET') {
+        const source = normalizeDomainEntry(message.sourceHost);
+        const target = normalizeDomainEntry(message.targetHost);
+        if (!source || !target) {
+          sendResponse({ ok: false, error: 'Invalid form target.' });
+          return;
+        }
+        const key = `${source}->${target}`;
+        const state = await getState();
+        const existingTargets = state.protection.allowedFormTargets || [];
+        if (!existingTargets.includes(key)) {
+          await saveState({
+            protection: { allowedFormTargets: [...existingTargets, key] }
+          });
+        }
+        sendResponse({ ok: true, key });
         return;
       }
 

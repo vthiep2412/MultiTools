@@ -1,127 +1,232 @@
 # Multitools
 
-A Manifest V3 browser extension that bundles small, self-contained browser utilities: per-tab audio control, tab unloading, a lookalike-domain guard, and a Spotify web player clean-up.
+Multitools is a Manifest V3 browser extension that combines per-tab audio controls and browser protection utilities in one popup and settings page.
 
-Everything runs locally. No analytics, no remote configuration, no network calls outside the pages you already visit.
+Everything runs locally. The extension does not use analytics or remote configuration. Protection logic is applied through dynamically registered content scripts and stored in `chrome.storage`.
 
 ## Features
 
-| Feature | Where it lives | Default |
+| Feature | Location | Default |
 | --- | --- | --- |
-| **Sound Control** — per-tab volume from 0% to 200%, mono downmix, solo, reset all | Popup tool card | Off |
-| **Spotify Unlocker** — hides Premium upsell overlays in the web player and Document Picture-in-Picture | Settings → QOL | Off |
-| **Tab Freeze / Unload** — "Unload This Tab" context menu item that discards a tab to release memory | Settings → QOL | Off |
-| **Unicode Domain Warning** — interstitial warning before opening Punycode, non-ASCII, or bidirectional lookalike domains | Settings → Protection | On |
-| **Theme switcher** — dark, light, follow system | Popup header button | Dark |
+| **Sound Control** | Popup | Off / available |
+| **Tab Freeze / Unload** | Browser tab context menu | Off |
+| **Spotify Unlocker** | Spotify web player | Off |
+| **Fingerprint Blending** | Settings → Protection | Standard |
+| **Unicode Domain Warning** | Top-level navigation guard | On |
+| **Clipboard & Hidden-Text Copy Guard** | Settings → Protection | On |
+| **Cross-Origin Credential Form Guard** | Settings → Protection | On |
+| **Secret & API-Key Paste Guard** | Settings → Protection | Off |
+| **Fullscreen Login Spoof Guard** | Settings → Protection | Off |
+| **Trusted Sites** | Settings → Protection | Empty |
+| **Theme switcher** | Popup and Settings | Dark |
 
-A fresh install enables only the Unicode Domain Warning. The other tools stay in **Available** until you move them to **Enabled** under Settings → Tools Arrange.
+The fresh-install state includes standard fingerprint protection, Unicode domain warnings, the clipboard copy guard, and the cross-origin form guard. Tools are arranged separately under **Settings → Tools Arrange**.
 
 ## Install
 
-The extension is not published to a store. Load it unpacked:
+The extension is not published to a browser store. Load it unpacked:
 
-1. Open `chrome://extensions` (or `edge://extensions`).
+1. Open `chrome://extensions` or `edge://extensions`.
 2. Enable **Developer mode**.
-3. Click **Load unpacked** and select this repository folder — the one containing `manifest.json`.
-4. Pin the extension so the popup is reachable from the toolbar.
+3. Click **Load unpacked**.
+4. Select this repository folder, the folder containing `manifest.json`.
+5. Pin Multitools in the browser toolbar.
 
-Requires Chrome 116 or newer: the worker uses `chrome.runtime.getContexts` to detect the offscreen document.
+No build step is required. Reload the unpacked extension after code changes.
 
-## Usage
+## Sound Control
 
-### Sound Control
+Enable **Sound Control** under **Settings → Tools Arrange**, then open the popup.
 
-Open the popup. The `Sound Control` card lists the active tab plus every other tab that is audible, muted, or has an altered volume. Enable the tool first under Settings → Tools Arrange, otherwise the card is hidden.
+- Adjust any tab from `0%` to `200%`.
+- Use `0%`, `100%`, and `200%` presets.
+- Scroll over the slider for `±5%` adjustments.
+- Double-click the slider to reset to `100%`.
+- Enter a custom percentage in the percentage badge.
+- Enable mono downmix for single-earbud or single-speaker listening.
+- Solo a tab to mute every other relevant tab and restore them when disabled.
+- Toggle Chrome's built-in tab mute independently.
+- Reset all altered tabs to `100%`.
 
-- **Volume slider** — 0% to 200%. Above 100% the audio passes through a soft limiter so boosted tabs do not clip.
-- **Presets** — `0%`, `100%`, `200%`. The slider also responds to the scroll wheel (±5%) and double-click (reset to 100%), and the percentage badge accepts a typed value.
-- **Mono** — downmixes stereo to mono, useful for single-earbud listening.
-- **Solo** — mutes every other audible tab except this one. Toggle again to restore.
-- **Chrome mute** — flips the browser's own tab mute.
-- **Reset All** — restores every tab to 100% and clears solo.
+Audio uses `tabCapture` plus an offscreen Web Audio document. Chrome may require a tab to be focused once before capture begins; the popup then shows **Focus & Apply**. Above `100%`, a soft limiter reduces clipping without changing pitch.
 
-Chrome requires a tab to be focused once before its audio can be captured. When the popup shows **Focus & Apply**, click it once; the pipeline starts and stays attached.
+Chrome-enforced volume limits may vary by platform and browser build. Per-tab and solo state reset when the browser restarts.
 
 Full details: [docs/sound-control.md](docs/sound-control.md)
 
-### Tab Freeze / Unload
+## Tab Freeze / Unload
 
-Right-click any tab (or the extension action) and choose **Unload This Tab**. Chrome discards the tab: its content is dropped from memory, the tab stays in the strip, and it reloads when selected. The tab keeps a generated unloaded icon so it is identifiable.
+Enable **Tab Freeze / Unload** under **Settings → QOL**.
 
-Chrome refuses to discard protected and system tabs; the tab stays loaded. Details and limits: [docs/tab-freeze.md](docs/tab-freeze.md)
+Right-click a tab or the extension action and choose **Unload This Tab**. Chrome discards the tab's content to release memory; the tab remains in the tab strip and reloads when activated again. The unloaded tab receives a generated unloaded icon.
+
+Chrome refuses to discard protected pages and certain system tabs.
+
+Full details: [docs/tab-freeze.md](docs/tab-freeze.md)
+
+## Spotify Unlocker
+
+Enable **Spotify Unlocker** under **Settings → QOL**.
+
+The extension dynamically registers a main-world content script for `https://open.spotify.com/*`. It removes Premium upsell overlays in the web player and Spotify Document Picture-in-Picture windows, including overlays that appear after DOM changes.
+
+Full details: [docs/spotify-unlocker.md](docs/spotify-unlocker.md)
+
+## Protection
+
+The Protection settings page contains a fingerprint profile, page and input guards, and a trusted-site allowlist.
+
+### Fingerprint Blending
+
+Choose one of four profiles:
+
+- **Off** — no fingerprint flags are injected.
+- **Standard** — the recommended baseline for hardware, media-device, WebRTC, screen, WebGL, Canvas, and Audio normalization.
+- **Strict** — adds the standard profile plus screen-resolution bucketing and local font-probing restrictions.
+- **Custom** — enables individual shields with per-option risk labels.
+
+Available custom shields include:
+
+| Shield | Risk | Purpose |
+| --- | --- | --- |
+| Hardware & Battery Blending | Safe | Normalizes CPU, touch, network hints, and battery reporting |
+| Media Device Count Masking | Safe | Reports generic microphone, speaker, and camera counts until permission is granted |
+| WebRTC Local Candidate Guard | Safe | Filters private and local ICE candidates |
+| Screen Depth & Chrome Alignment | Safe | Normalizes display depth and browser chrome dimensions |
+| WebGL GPU Profile Blending | Moderate | Reports a common OS-matched GPU profile and limits shader noise |
+| Session-Consistent Canvas Farbling | Moderate | Applies deterministic 1-bit canvas perturbation per site and session |
+| Session-Consistent Audio Farbling | Moderate | Applies inaudible deterministic AudioContext offsets per site and session |
+| Screen Resolution Bucketing | Risky | Clamps reported viewport screen dimensions to `1920x1080` |
+| Font Restriction | Risky | Limits local font probing to core system fonts and site-loaded fonts |
+
+Canvas and Audio perturbation is intended to remain consistent for a site within the browser session. Strict and custom protections may affect games, editors, verification services, fullscreen layouts, or typography.
 
 ### Unicode Domain Warning
 
-When a top-level navigation targets a hostname that looks like a spoof, the tab is redirected to a local warning page. The page shows the decoded display form, the raw hostname, and the reasons it was flagged. Buttons: **Close Tab** and **Enter**.
+Top-level HTTP(S) navigation is inspected before a suspicious Punycode, non-ASCII, or reverse-Unicode domain loads. The interstitial shows:
 
-**Enter** opens a confirmation naming the raw hostname; **Confirm & Enter** allow-lists that exact hostname for the current browser session only. Restarting the browser clears the list.
+- the decoded display hostname;
+- the raw hostname;
+- reasons the domain was flagged;
+- the option to close the tab or continue.
 
-Details: [docs/unicode-domain-warning.md](docs/unicode-domain-warning.md)
+Continuing requires a second confirmation. Exact-domain confirmation allow-lists the decoded hostname for the current browser session.
 
-### Spotify Unlocker
+Full details: [docs/unicode-domain-warning.md](docs/unicode-domain-warning.md)
 
-When enabled, the extension registers a content script on `https://open.spotify.com/*` that hides the Premium upsell overlay in the web player and in Spotify's Document Picture-in-Picture window. The script re-checks on DOM mutations, so late-rendered overlays are hidden too.
+### Clipboard & Hidden-Text Copy Guard
 
-Details: [docs/spotify-unlocker.md](docs/spotify-unlocker.md)
+The clipboard guard observes copy events and detects:
+
+- hidden text or invisible characters differing from visible selection text;
+- page JavaScript replacing the clipboard payload;
+- modified text or hidden traps inside the copied selection.
+
+The modal lets you keep clean visible text, use the page's attempted text after confirmation, or trust the site.
+
+### Cross-Origin Credential Form Guard
+
+The form guard intercepts password and payment-card submissions where the form destination uses a different root domain. It provides:
+
+- cancel;
+- submit once after confirmation;
+- permanently allow that source-domain → destination-domain pair.
+
+Allowed form targets are stored in extension settings and can be cleared in **Trusted Sites**.
+
+### Secret & API-Key Paste Guard
+
+This guard is disabled by default. When enabled, it blocks paste operations that match private-key headers or known API-token patterns. The confirmation preview masks most of the pasted secret.
+
+### Fullscreen Login Spoof Guard
+
+This guard is disabled by default. It observes fullscreen content and shows a persistent warning bar if a password or login field appears in fullscreen mode. The bar can exit fullscreen or be dismissed.
+
+### Trusted Sites
+
+Adding a trusted domain disables fingerprint blending and page/input guards on that exact domain and matching subdomains. Open tabs should be reloaded after changing the list.
+
+The trust controls are available in:
+
+- Settings → Protection → Trusted Sites;
+- the popup's **Site Protection** bar;
+- clipboard, secret-paste, and other guard confirmations.
 
 ## Settings
 
-Open Settings from the popup header. Three tabs:
+Open Settings from the popup header.
 
-- **Tools Arrange** — move tools between Enabled and Available, reorder them, and control what the popup shows. Ordering is stored and applied on the next popup open.
-- **QOL** — Spotify Unlocker and Tab Freeze / Unload switches.
-- **Protection** — Unicode Domain Warning switch.
+- **Tools Arrange** — drag tools between Enabled and Available, reorder enabled tools, or remove them from the popup.
+- **QOL** — Spotify Unlocker and Tab Freeze / Unload.
+- **Protection** — fingerprint mode and custom shields, Unicode navigation warning, page/input guards, and trusted sites.
+- **Theme** — dark, light, or follow system.
 
-Tool visibility is driven by `shared/tools-registry.js`. `dummy-1` and `dummy-2` stay registered but carry `hiddenInPopup: true`, so they exist for arranging without appearing in the popup.
+`shared/tools-registry.js` is the source of truth for tool metadata and normalized settings state.
 
 ## Permissions
 
-| Permission | Why |
+| Permission | Use |
 | --- | --- |
-| `storage` | Persist settings (`storage.local`) and transient audio/solo state (`storage.session`) |
-| `tabs` | Enumerate tabs, read audible/muted/discarded state, discard tabs, focus tabs |
-| `tabCapture` | Capture a tab's audio stream for volume control |
-| `offscreen` | Run the Web Audio graph that a service worker cannot host |
-| `scripting` | Register the Spotify content script and rewrite the unloaded tab favicon |
-| `contextMenus` | The "Unload This Tab" menu item |
+| `storage` | Store settings, tab audio state, session seed, and session exceptions |
+| `tabs` | Enumerate tabs, read tab state, discard tabs, and focus tabs |
+| `tabCapture` | Capture tab audio for the sound-control pipeline |
+| `offscreen` | Host the Web Audio graph that the service worker cannot host |
+| `scripting` | Register Spotify, fingerprint, and protection content scripts |
+| `contextMenus` | Create the unload-tab context menu |
 | `webNavigation` | Inspect top-level navigations for lookalike domains |
-| `*://*/*` host access | Volume control and navigation checks are not limited to a fixed host list |
+| `*://*/*` host access | Apply protection and tab-audio controls across web pages |
 
-The service worker only captures audio for tabs the user acts on. It does not read page content except where a content script is explicitly registered (Spotify) or injected (the favicon swap).
+The extension does not capture audio until a tab-capture action is requested.
 
-## Project structure
+## Project Structure
 
-```
+```text
 manifest.json               MV3 manifest
-background.js               Service worker: audio routing, QOL sync, navigation guard
-popup/                      Toolbar popup (HTML, CSS, JS)
-settings/                   Options page with Tools Arrange / QOL / Protection tabs
-offscreen/                  Offscreen document hosting the Web Audio graph
-protection/                 Unicode warning interstitial page
-content/                    Content scripts (Spotify unlocker)
-shared/                     Tool registry, theme tokens, Punycode helper
-icons/                      Extension icons 16–128 px
-SpotifyPremiumRemover/      Standalone predecessor extension, not part of the build
+background.js               Service worker and dynamic content-script coordination
+popup/                      Toolbar popup UI and sound controls
+settings/                   Tools Arrange, QOL, Protection, and theme settings
+offscreen/                  Web Audio capture and volume graph
+protection/                 Unicode-domain warning interstitial
+content/
+  fingerprint-shield.js     Main-world browser fingerprint guards
+  protection-guards.js      Isolated-world copy, form, paste, and fullscreen guards
+  fp-flags/                 Individual fingerprint-shield modules
+  spotify-unlocker.js       Spotify Premium overlay cleanup
+shared/
+  punycode.js               Local Punycode/domain inspection
+  theme.css                 Shared light/dark/system theme tokens
+  tools-registry.js         Tool metadata and normalized state
+icons/                      Extension icons
+docs/                       Feature and architecture documentation
+SpotifyPremiumRemover/      Independent legacy standalone extension
 ```
 
-Architecture, message types, and data flow: [docs/architecture.md](docs/architecture.md)
+Architecture and message flow: [docs/architecture.md](docs/architecture.md)
 
-## Development notes
+## Storage Behavior
 
-- No build step. Edit files and reload the extension from `chrome://extensions`.
-- `background.js` is an ES module service worker; `shared/tools-registry.js` is the single source of truth for tool metadata, default state, and theme handling.
-- All mutable runtime state is in `chrome.storage`. There is no in-memory state that survives a service worker restart, by design.
-- `SpotifyPremiumRemover/` is an independent legacy extension with its own manifest. It is unused by the Multitools build and can be deleted without affecting functionality.
-- Timers and long-lived audio pipelines rely on the offscreen document; the service worker re-creates it on demand after an idle shutdown.
+- `chrome.storage.local` stores user settings and trusted/form-target lists.
+- `chrome.storage.session` stores tab volume, mute/solo state and the fingerprint session seed.
+- The Unicode-domain session allow-list also uses session storage.
+- Browser restart clears session storage.
 
-## Known limitations
+## Development Notes
 
-- A tab must be focused once before capture can start, per Chrome's capture rules.
-- `chrome.tabs.discard` is refused on protected and system tabs.
-- The Unicode check runs on top-level navigation only; it does not scan subframes or script-initiated rewrites after load.
-- Volume state is stored in `storage.session`, so tab volume and solo state reset when the browser restarts.
-- The Spotify unlocker targets current Spotify web markup plus text-based upsell detection; a major redesign will need selector updates.
+- Edit source files and reload the unpacked extension from `chrome://extensions`.
+- `background.js` is an ES module service worker.
+- Dynamic content scripts are re-registered when settings change or the browser restarts.
+- Open tabs may need to be reloaded after protection settings or trusted-site changes.
+- `SpotifyPremiumRemover/` is separate and does not belong to the main `manifest.json`.
+
+## Known Limitations
+
+- Tab capture requires user interaction and may require the tab to be focused once.
+- Chrome may reject discarding protected or system tabs.
+- Unicode checks run for top-level navigations, not every script-generated subframe or in-page navigation.
+- Strict font and resolution protections may alter layouts or break browser-based checks.
+- Protection selectors and detection rules depend on current browser and page behavior.
+- Spotify markup and upsell implementations can change and require selector updates.
 
 ## License
 
-No license file is present in this repository. Add one before distributing.
+No license file is present in this repository. Add a license before distributing or publishing the extension.

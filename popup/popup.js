@@ -2,12 +2,17 @@ import {
   TOOL_BY_ID,
   getState,
   initThemeController,
+  normalizeDomainEntry,
   setThemeToggleContent
 } from '../shared/tools-registry.js';
 
 const themeToggleBtn = document.getElementById('themeToggleBtn');
 const openSettingsBtn = document.getElementById('openSettingsBtn');
 const toolsContainer = document.getElementById('toolsContainer');
+const siteProtectionBar = document.getElementById('siteProtectionBar');
+const siteProtectionHost = document.getElementById('siteProtectionHost');
+const siteProtectionHint = document.getElementById('siteProtectionHint');
+const toggleSiteTrustBtn = document.getElementById('toggleSiteTrustBtn');
 
 const GLOBE_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>`;
 const RESET_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>`;
@@ -898,10 +903,132 @@ async function renderPopupTools() {
   }
 }
 
+let activeSiteHost = '';
+let matchedAllowlistEntry = '';
+
+function findMatchingAllowlistEntry(host, allowlist) {
+  if (!host || !Array.isArray(allowlist)) return '';
+  return allowlist.find((entry) => host === entry || host.endsWith(`.${entry}`)) || '';
+}
+
+async function renderSiteProtectionBar(showReloadHint = false) {
+  try {
+    const [tabs, state] = await Promise.all([
+      chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+      getState()
+    ]);
+    const tab = tabs[0];
+    if (!tab?.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
+      activeSiteHost = '';
+      matchedAllowlistEntry = '';
+      siteProtectionBar.hidden = true;
+      return;
+    }
+
+    activeSiteHost = normalizeDomainEntry(tab.url);
+    if (!activeSiteHost) {
+      siteProtectionBar.hidden = true;
+      return;
+    }
+
+    const allowlist = state.protection?.protectionAllowlist || [];
+    matchedAllowlistEntry = findMatchingAllowlistEntry(activeSiteHost, allowlist);
+    const isPaused = Boolean(matchedAllowlistEntry);
+
+    siteProtectionHost.textContent = activeSiteHost;
+    toggleSiteTrustBtn.textContent = isPaused ? 'Paused' : 'Protected';
+    toggleSiteTrustBtn.className = `site-trust-btn ${isPaused ? 'trusted' : 'protected'}`;
+    toggleSiteTrustBtn.title = isPaused
+      ? `Click to resume protection (currently trusts ${matchedAllowlistEntry})`
+      : `Click to pause protection on ${activeSiteHost}`;
+    siteProtectionHint.hidden = !showReloadHint;
+    siteProtectionBar.hidden = false;
+  } catch {
+    siteProtectionBar.hidden = true;
+  }
+}
+
+function openConfirmModal({ title, description, confirmLabel }) {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'confirm-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+
+    const card = document.createElement('div');
+    card.className = 'confirm-card';
+
+    const heading = document.createElement('h3');
+    heading.className = 'confirm-title';
+    heading.textContent = title;
+
+    const desc = document.createElement('p');
+    desc.className = 'confirm-desc';
+    desc.textContent = description;
+
+    const actions = document.createElement('div');
+    actions.className = 'confirm-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'confirm-btn';
+    cancelBtn.textContent = 'Cancel';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'confirm-btn danger';
+    confirmBtn.textContent = confirmLabel;
+
+    const close = (result) => {
+      backdrop.remove();
+      resolve(result);
+    };
+
+    cancelBtn.addEventListener('click', () => close(false));
+    confirmBtn.addEventListener('click', () => close(true));
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) close(false);
+    });
+
+    actions.append(cancelBtn, confirmBtn);
+    card.append(heading, desc, actions);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+  });
+}
+
+toggleSiteTrustBtn.addEventListener('click', async () => {
+  if (!activeSiteHost) return;
+  const isPaused = Boolean(matchedAllowlistEntry);
+  if (!isPaused) {
+    const confirmed = await openConfirmModal({
+      title: `Pause protection on ${activeSiteHost}?`,
+      description: 'Fingerprint blending and page input guards will be disabled on this site.',
+      confirmLabel: 'Pause Protection'
+    });
+    if (!confirmed) return;
+  }
+  toggleSiteTrustBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({
+      type: 'SET_SITE_TRUST',
+      hostname: isPaused ? matchedAllowlistEntry : activeSiteHost,
+      trusted: !isPaused
+    });
+    await renderSiteProtectionBar(true);
+  } finally {
+    toggleSiteTrustBtn.disabled = false;
+  }
+});
+
 initThemeController(themeToggleBtn, renderThemeButton);
 renderPopupTools();
+renderSiteProtectionBar();
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.enabledTools) {
     renderPopupTools();
+  }
+  if (areaName === 'local' && changes.protection) {
+    renderSiteProtectionBar(false);
   }
 });

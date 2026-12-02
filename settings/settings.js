@@ -1,7 +1,11 @@
 import {
+  FINGERPRINT_OPTION_META,
+  FINGERPRINT_PRESETS,
   TOOL_BY_ID,
   getState,
   initThemeController,
+  normalizeDomainEntry,
+  resolveFingerprintOptions,
   saveState,
   setThemeToggleContent
 } from '../shared/tools-registry.js';
@@ -23,7 +27,26 @@ const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
 const tabFreezeNotice = document.getElementById('tabFreezeNotice');
 const unicodeWarningToggle = document.getElementById('unicodeWarningToggle');
+const clipboardGuardToggle = document.getElementById('clipboardGuardToggle');
+const crossOriginFormToggle = document.getElementById('crossOriginFormToggle');
+const secretPasteToggle = document.getElementById('secretPasteToggle');
+const fullscreenLoginToggle = document.getElementById('fullscreenLoginToggle');
 const protectionNotice = document.getElementById('protectionNotice');
+
+const fpModeButtons = Array.from(document.querySelectorAll('[data-fp-mode]'));
+const fpModeBanner = document.getElementById('fpModeBanner');
+const fpCustomPanel = document.getElementById('fpCustomPanel');
+const fpResetBtn = document.getElementById('fpResetBtn');
+const fpOptionsListEl = document.getElementById('fpOptionsList');
+
+const allowlistCountEl = document.getElementById('allowlistCount');
+const allowlistInput = document.getElementById('allowlistInput');
+const addAllowlistBtn = document.getElementById('addAllowlistBtn');
+const allowlistNotice = document.getElementById('allowlistNotice');
+const allowlistChipsEl = document.getElementById('allowlistChips');
+const formTargetsRow = document.getElementById('formTargetsRow');
+const formTargetsCountEl = document.getElementById('formTargetsCount');
+const clearFormTargetsBtn = document.getElementById('clearFormTargetsBtn');
 
 let currentState = null;
 let draggedToolId = null;
@@ -236,11 +259,173 @@ function renderArrangeLists() {
   );
 }
 
+function getBannerMeta(protection) {
+  const mode = protection.fingerprintMode;
+  const resolved = resolveFingerprintOptions(protection);
+  const enabledCount = Object.values(resolved).filter(Boolean).length;
+  const hasRisky = FINGERPRINT_OPTION_META.some(
+    (meta) => meta.risk === 'risky' && resolved[meta.key]
+  );
+
+  if (mode === 'off' || enabledCount === 0) {
+    return {
+      variant: 'danger',
+      text: 'Fingerprint protection is turned off. Websites can read your real hardware, GPU, Canvas, and Audio characteristics.'
+    };
+  }
+  if (mode === 'strict' || hasRisky) {
+    return {
+      variant: 'warning',
+      text: 'Warning: High-impact protections (screen bucketing or font restriction) are active. Some editors, games, or verification checks may behave unexpectedly—add affected sites to Trusted Sites.'
+    };
+  }
+  if (mode === 'standard') {
+    return {
+      variant: 'info',
+      text: 'Recommended baseline active. Blends hardware and GPU details while keeping Canvas and Audio consistent per site and session.'
+    };
+  }
+  return {
+    variant: 'info',
+    text: `Custom profile active (${enabledCount} of ${FINGERPRINT_OPTION_META.length} shields enabled).`
+  };
+}
+
+function renderFingerprintControls() {
+  if (!currentState) return;
+  const p = currentState.protection;
+  const mode = p.fingerprintMode;
+
+  for (const btn of fpModeButtons) {
+    const active = btn.dataset.fpMode === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  }
+
+  const banner = getBannerMeta(p);
+  fpModeBanner.className = `mode-banner ${banner.variant}`;
+  fpModeBanner.textContent = banner.text;
+
+  const isCustom = mode === 'custom';
+  fpCustomPanel.hidden = !isCustom;
+  if (!isCustom) return;
+
+  fpOptionsListEl.replaceChildren();
+  for (const meta of FINGERPRINT_OPTION_META) {
+    const row = document.createElement('label');
+    row.className = 'fp-option-row';
+
+    const info = document.createElement('div');
+    info.className = 'qol-info';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'fp-option-title-row';
+
+    const title = document.createElement('span');
+    title.className = 'fp-option-title';
+    title.textContent = meta.label;
+
+    const badge = document.createElement('span');
+    badge.className = `risk-badge ${meta.risk}`;
+    badge.textContent = meta.risk;
+
+    titleRow.append(title, badge);
+
+    const desc = document.createElement('div');
+    desc.className = 'qol-desc';
+    desc.textContent = meta.description;
+
+    info.append(titleRow, desc);
+
+    const switchWrap = document.createElement('span');
+    switchWrap.className = 'switch';
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = Boolean(p.fingerprintOptions[meta.key]);
+    input.addEventListener('change', () => {
+      saveProtectionAndSync({
+        fingerprintMode: 'custom',
+        fingerprintOptions: { [meta.key]: input.checked }
+      });
+    });
+
+    const slider = document.createElement('span');
+    slider.className = 'slider';
+
+    switchWrap.append(input, slider);
+    row.append(info, switchWrap);
+    fpOptionsListEl.appendChild(row);
+  }
+}
+
+function renderAllowlist() {
+  if (!currentState) return;
+  const list = currentState.protection.protectionAllowlist || [];
+  allowlistCountEl.textContent = String(list.length);
+  allowlistChipsEl.replaceChildren();
+
+  if (list.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'qol-desc';
+    empty.textContent = 'No trusted sites added.';
+    allowlistChipsEl.appendChild(empty);
+  } else {
+    for (const host of list) {
+      const chip = document.createElement('span');
+      chip.className = 'domain-chip';
+
+      const label = document.createElement('span');
+      label.textContent = host;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'chip-remove';
+      removeBtn.textContent = '×';
+      removeBtn.title = `Remove ${host}`;
+      removeBtn.setAttribute('aria-label', `Remove ${host}`);
+      removeBtn.addEventListener('click', () => {
+        const nextList = list.filter((item) => item !== host);
+        saveProtectionAndSync({ protectionAllowlist: nextList });
+      });
+
+      chip.append(label, removeBtn);
+      allowlistChipsEl.appendChild(chip);
+    }
+  }
+
+  const formTargets = currentState.protection.allowedFormTargets || [];
+  formTargetsRow.hidden = formTargets.length === 0;
+  if (formTargets.length > 0) {
+    formTargetsCountEl.textContent = `${formTargets.length} cross-origin form destination${formTargets.length === 1 ? '' : 's'} allowed.`;
+  }
+}
+
 function renderQolSwitches() {
   if (!currentState) return;
   spotifyToggle.checked = currentState.qol.spotifyUnlocker;
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
   unicodeWarningToggle.checked = currentState.protection.unicodeDomainWarning;
+  clipboardGuardToggle.checked = currentState.protection.clipboardCopyGuard;
+  crossOriginFormToggle.checked = currentState.protection.crossOriginFormGuard;
+  secretPasteToggle.checked = currentState.protection.secretPasteGuard;
+  fullscreenLoginToggle.checked = currentState.protection.fullscreenLoginGuard;
+  renderFingerprintControls();
+  renderAllowlist();
+}
+
+async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
+  protectionNotice.hidden = true;
+  try {
+    currentState = await saveState({ protection: protectionPartial });
+    renderQolSwitches();
+    if (syncScripts) {
+      await chrome.runtime.sendMessage({ type: 'SYNC_PROTECTION' });
+    }
+  } catch {
+    protectionNotice.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
+    protectionNotice.hidden = false;
+  }
 }
 
 spotifyToggle.addEventListener('change', async () => {
@@ -277,16 +462,136 @@ tabFreezeToggle.addEventListener('change', async () => {
   }
 });
 
-unicodeWarningToggle.addEventListener('change', async () => {
-  protectionNotice.hidden = true;
-  try {
-    currentState = await saveState({
-      protection: { unicodeDomainWarning: unicodeWarningToggle.checked }
+unicodeWarningToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ unicodeDomainWarning: unicodeWarningToggle.checked }, false);
+});
+
+clipboardGuardToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ clipboardCopyGuard: clipboardGuardToggle.checked });
+});
+
+crossOriginFormToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ crossOriginFormGuard: crossOriginFormToggle.checked });
+});
+
+secretPasteToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ secretPasteGuard: secretPasteToggle.checked });
+});
+
+fullscreenLoginToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ fullscreenLoginGuard: fullscreenLoginToggle.checked });
+});
+
+function openConfirmModal({ title, description, confirmLabel }) {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'confirm-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+
+    const card = document.createElement('div');
+    card.className = 'confirm-card';
+
+    const heading = document.createElement('h3');
+    heading.className = 'confirm-title';
+    heading.textContent = title;
+
+    const desc = document.createElement('p');
+    desc.className = 'confirm-desc';
+    desc.textContent = description;
+
+    const actions = document.createElement('div');
+    actions.className = 'confirm-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'confirm-btn';
+    cancelBtn.textContent = 'Cancel';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'confirm-btn danger';
+    confirmBtn.textContent = confirmLabel;
+
+    const close = (result) => {
+      backdrop.remove();
+      resolve(result);
+    };
+
+    cancelBtn.addEventListener('click', () => close(false));
+    confirmBtn.addEventListener('click', () => close(true));
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) close(false);
     });
-  } catch {
-    protectionNotice.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
-    protectionNotice.hidden = false;
+
+    actions.append(cancelBtn, confirmBtn);
+    card.append(heading, desc, actions);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+  });
+}
+
+for (const btn of fpModeButtons) {
+  btn.addEventListener('click', async () => {
+    const mode = btn.dataset.fpMode;
+    if (!mode) return;
+    if (mode === 'off' && currentState?.protection?.fingerprintMode !== 'off') {
+      const confirmed = await openConfirmModal({
+        title: 'Turn off fingerprint protection?',
+        description: 'Websites will be able to read your real hardware, GPU, Canvas, and Audio characteristics.',
+        confirmLabel: 'Turn Off'
+      });
+      if (!confirmed) return;
+    }
+    if (mode === 'custom' && currentState?.protection?.fingerprintMode !== 'custom') {
+      const seeded = resolveFingerprintOptions(currentState.protection);
+      saveProtectionAndSync({ fingerprintMode: 'custom', fingerprintOptions: seeded });
+      return;
+    }
+    saveProtectionAndSync({ fingerprintMode: mode });
+  });
+}
+
+fpResetBtn.addEventListener('click', () => {
+  saveProtectionAndSync({
+    fingerprintMode: 'custom',
+    fingerprintOptions: { ...FINGERPRINT_PRESETS.standard }
+  });
+});
+
+async function handleAddAllowlist() {
+  allowlistNotice.hidden = true;
+  const host = normalizeDomainEntry(allowlistInput.value);
+  if (!host) {
+    allowlistNotice.textContent = 'Enter a valid domain name (for example: example.com).';
+    allowlistNotice.hidden = false;
+    return;
   }
+  const existing = currentState?.protection?.protectionAllowlist || [];
+  if (existing.includes(host)) {
+    allowlistInput.value = '';
+    return;
+  }
+  const confirmed = await openConfirmModal({
+    title: `Trust ${host}?`,
+    description: 'Fingerprint blending and page input guards will be disabled on this domain.',
+    confirmLabel: 'Trust Site'
+  });
+  if (!confirmed) return;
+  allowlistInput.value = '';
+  saveProtectionAndSync({ protectionAllowlist: [...existing, host] });
+}
+
+addAllowlistBtn.addEventListener('click', handleAddAllowlist);
+allowlistInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    handleAddAllowlist();
+  }
+});
+
+clearFormTargetsBtn.addEventListener('click', () => {
+  saveProtectionAndSync({ allowedFormTargets: [] }, false);
 });
 
 bindDropzone(enabledListEl, 'enabled');
