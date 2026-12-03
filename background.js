@@ -12,6 +12,7 @@ const WARNING_PATH = 'protection/unicode-warning.html';
 const SPOTIFY_SCRIPT_ID = 'spotify-unlocker';
 const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
 const FP_SHIELD_SCRIPT_ID = 'fingerprint-shield';
+const MAIN_GUARDS_SCRIPT_ID = 'main-guards';
 const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
 const WEB_MATCHES = ['http://*/*', 'https://*/*'];
 const MENU_FREEZE_THIS = 'freeze-this-tab';
@@ -1061,12 +1062,39 @@ function enqueueProtectionSync() {
           }
         : null;
 
+    const mainGuardFlags = [];
+    if (p.clickfixGuard) mainGuardFlags.push('content/guard-flags/clickfix.js');
+    if (p.postMessageGuardMode === 'silent') {
+      mainGuardFlags.push('content/guard-flags/postmessage-silent.js');
+    } else if (p.postMessageGuardMode === 'modal') {
+      mainGuardFlags.push('content/guard-flags/postmessage-modal.js');
+    }
+    if (p.reverseTabnabGuard) mainGuardFlags.push('content/guard-flags/reverse-tabnab.js');
+
+    const mainGuardsDefinition =
+      mainGuardFlags.length > 0
+        ? {
+            matches: WEB_MATCHES,
+            excludeMatches,
+            js: [...mainGuardFlags, 'content/main-guards.js'],
+            runAt: 'document_start',
+            world: 'MAIN',
+            allFrames: true,
+            matchOriginAsFallback: true
+          }
+        : null;
+
     const guardsNeeded =
       flagFiles.length > 0 ||
+      mainGuardFlags.length > 0 ||
       p.clipboardCopyGuard ||
       p.crossOriginFormGuard ||
       p.secretPasteGuard ||
-      p.fullscreenLoginGuard;
+      p.fullscreenLoginGuard ||
+      p.oauthScopeGuard ||
+      p.blobDataCredentialGuard ||
+      p.linkSwapGuard ||
+      p.reverseTabnabGuard;
 
     const guardsDefinition = guardsNeeded
       ? {
@@ -1081,6 +1109,7 @@ function enqueueProtectionSync() {
       : null;
 
     await replaceDynamicContentScript(FP_SHIELD_SCRIPT_ID, fpDefinition);
+    await replaceDynamicContentScript(MAIN_GUARDS_SCRIPT_ID, mainGuardsDefinition);
     await replaceDynamicContentScript(PROTECTION_GUARDS_SCRIPT_ID, guardsDefinition);
     return { ok: true };
   });
@@ -1288,4 +1317,70 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   })();
 
   return true;
+});
+
+const tabLastOrigin = new Map();
+const pendingBgRedirectAlerts = new Map();
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabLastOrigin.delete(tabId);
+  pendingBgRedirectAlerts.delete(tabId);
+});
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  const alert = pendingBgRedirectAlerts.get(tabId);
+  if (!alert) return;
+  pendingBgRedirectAlerts.delete(tabId);
+  chrome.tabs.sendMessage(tabId, {
+    type: 'BG_TAB_REDIRECT_ALERT',
+    fromOrigin: alert.fromOrigin,
+    toOrigin: alert.toOrigin
+  }).catch(() => {});
+});
+
+chrome.webNavigation.onCommitted.addListener(async (details) => {
+  if (details.frameId !== 0 || !isValidHttpUrl(details.url)) return;
+  let nextOrigin = '';
+  let nextHost = '';
+  try {
+    const parsed = new URL(details.url);
+    nextOrigin = parsed.origin;
+    nextHost = parsed.hostname.toLowerCase();
+  } catch {
+    return;
+  }
+
+  const prevOrigin = tabLastOrigin.get(details.tabId);
+  tabLastOrigin.set(details.tabId, nextOrigin);
+  if (!prevOrigin || prevOrigin === nextOrigin) return;
+
+  const userInitiated = ['typed', 'auto_bookmark', 'generated', 'keyword', 'link', 'form_submit'];
+  const isClientRedirect = details.transitionQualifiers?.includes('client_redirect');
+  if (userInitiated.includes(details.transitionType) && !isClientRedirect) return;
+
+  const tab = await chrome.tabs.get(details.tabId).catch(() => null);
+  if (!tab || tab.active) return;
+
+  const state = await getState();
+  if (!state.protection.reverseTabnabGuard) return;
+  const allowlist = state.protection.protectionAllowlist || [];
+  const isAllowed = allowlist.some((d) => nextHost === d || nextHost.endsWith(`.${d}`));
+  if (isAllowed) return;
+
+  pendingBgRedirectAlerts.set(details.tabId, { fromOrigin: prevOrigin, toOrigin: nextOrigin });
+});
+
+chrome.webNavigation.onCompleted.addListener((details) => {
+  if (details.frameId !== 0) return;
+  const alert = pendingBgRedirectAlerts.get(details.tabId);
+  if (!alert) return;
+  chrome.tabs.get(details.tabId).then((tab) => {
+    if (!tab?.active) return;
+    pendingBgRedirectAlerts.delete(details.tabId);
+    chrome.tabs.sendMessage(details.tabId, {
+      type: 'BG_TAB_REDIRECT_ALERT',
+      fromOrigin: alert.fromOrigin,
+      toOrigin: alert.toOrigin
+    }).catch(() => {});
+  }).catch(() => {});
 });

@@ -13,12 +13,22 @@
     'co.kr', 'co.in', 'co.nz', 'co.za', 'com.tr'
   ]);
 
+  const PROMPT_EVENT = '__mt_guard_prompt__';
+  const DECISION_EVENT = '__mt_guard_decision__';
+  const CONFIG_EVENT = '__mt_guard_config__';
+
   let protectionState = {
     fingerprintMode: 'standard',
-    clipboardCopyGuard: true,
+    clipboardCopyGuard: false,
     crossOriginFormGuard: true,
     secretPasteGuard: false,
     fullscreenLoginGuard: false,
+    clickfixGuard: true,
+    oauthScopeGuard: true,
+    blobDataCredentialGuard: true,
+    linkSwapGuard: false,
+    postMessageGuardMode: 'off',
+    reverseTabnabGuard: true,
     protectionAllowlist: [],
     allowedFormTargets: []
   };
@@ -30,6 +40,10 @@
   let activeModalHost = null;
   let fullscreenBannerHost = null;
   let fullscreenObserver = null;
+  let oauthBannerHost = null;
+  let blobOverlayHost = null;
+  let blobGuardBypassed = false;
+  let bgRedirectBannerHost = null;
   const bypassedForms = new WeakSet();
 
   function syncSessionSeed() {
@@ -42,16 +56,37 @@
     }).catch(() => {});
   }
 
+  function syncMainGuardConfig() {
+    const allowed = isCurrentSiteAllowlisted();
+    document.dispatchEvent(new CustomEvent(CONFIG_EVENT, {
+      detail: {
+        clickfix: !allowed && protectionState.clickfixGuard,
+        postMessageMode: allowed ? 'off' : protectionState.postMessageGuardMode,
+        reverseTabnab: !allowed && protectionState.reverseTabnabGuard
+      }
+    }));
+  }
+
   function applyProtectionConfig(raw = {}) {
     protectionState = {
       fingerprintMode: raw.fingerprintMode || 'standard',
-      clipboardCopyGuard: raw.clipboardCopyGuard === undefined ? true : Boolean(raw.clipboardCopyGuard),
+      clipboardCopyGuard: Boolean(raw.clipboardCopyGuard),
       crossOriginFormGuard: raw.crossOriginFormGuard === undefined ? true : Boolean(raw.crossOriginFormGuard),
       secretPasteGuard: Boolean(raw.secretPasteGuard),
       fullscreenLoginGuard: Boolean(raw.fullscreenLoginGuard),
+      clickfixGuard: raw.clickfixGuard === undefined ? true : Boolean(raw.clickfixGuard),
+      oauthScopeGuard: raw.oauthScopeGuard === undefined ? true : Boolean(raw.oauthScopeGuard),
+      blobDataCredentialGuard: raw.blobDataCredentialGuard === undefined ? true : Boolean(raw.blobDataCredentialGuard),
+      linkSwapGuard: Boolean(raw.linkSwapGuard),
+      postMessageGuardMode:
+        raw.postMessageGuardMode === 'silent' || raw.postMessageGuardMode === 'modal'
+          ? raw.postMessageGuardMode
+          : 'off',
+      reverseTabnabGuard: raw.reverseTabnabGuard === undefined ? true : Boolean(raw.reverseTabnabGuard),
       protectionAllowlist: Array.isArray(raw.protectionAllowlist) ? raw.protectionAllowlist : [],
       allowedFormTargets: Array.isArray(raw.allowedFormTargets) ? raw.allowedFormTargets : []
     };
+    syncMainGuardConfig();
   }
 
   function loadInitialState() {
@@ -61,6 +96,8 @@
       if (!protectionState.fullscreenLoginGuard || isCurrentSiteAllowlisted()) {
         removeFullscreenBanner();
       }
+      evaluateOAuthBanner?.();
+      evaluateBlobDataOverlay?.();
     }).catch(() => {});
   }
 
@@ -71,6 +108,8 @@
       if (!protectionState.fullscreenLoginGuard || isCurrentSiteAllowlisted()) {
         removeFullscreenBanner();
       }
+      evaluateOAuthBanner?.();
+      evaluateBlobDataOverlay?.();
     }
     if (changes.theme?.newValue) {
       themeMode = changes.theme.newValue;
@@ -781,5 +820,477 @@
       }
     });
     fullscreenObserver.observe(fsRoot, { childList: true, subtree: true });
+  });
+
+  // --- Shared Top Alert Banner Helper (OAuth & Background Redirect) ---
+  function mountTopWarningBanner({ attrName, titleText, summaryText, leaveLabel = 'Leave Page', onLeave }) {
+    const p = getUiPalette();
+    const host = document.createElement('div');
+    host.setAttribute('data-multitools-guard', attrName);
+    host.style.cssText = 'all:initial;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;width:min(720px,calc(100vw - 24px));';
+    const shadow = host.attachShadow({ mode: 'closed' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      :host { all: initial; }
+      * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 11px 14px; border-radius: 10px;
+        background: ${p.warningBg}; color: ${p.warningText};
+        border: 1px solid ${p.warningBorder};
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+      .copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+      .title { font-size: 13px; font-weight: 700; }
+      .summary { font-size: 12px; line-height: 1.4; opacity: 0.95; }
+      .actions { display: flex; gap: 8px; flex-shrink: 0; }
+      button {
+        border: 1px solid ${p.warningBorder}; background: transparent; color: ${p.warningText};
+        border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+      }
+      button.leave { background: ${p.warningBorder}; color: #111827; }
+    `;
+
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.setAttribute('role', 'alert');
+
+    const copy = document.createElement('div');
+    copy.className = 'copy';
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = titleText;
+    const summary = document.createElement('div');
+    summary.className = 'summary';
+    summary.textContent = summaryText;
+    copy.append(title, summary);
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    if (onLeave) {
+      const leaveBtn = document.createElement('button');
+      leaveBtn.type = 'button';
+      leaveBtn.className = 'leave';
+      leaveBtn.textContent = leaveLabel;
+      leaveBtn.addEventListener('click', onLeave);
+      actions.appendChild(leaveBtn);
+    }
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.addEventListener('click', () => host.remove());
+    actions.appendChild(dismissBtn);
+
+    bar.append(copy, actions);
+    shadow.append(style, bar);
+    (document.documentElement || document.body).appendChild(host);
+    return host;
+  }
+
+  function leaveCurrentPageSafely() {
+    if (history.length > 1) {
+      history.back();
+    } else {
+      location.replace('about:blank');
+    }
+  }
+
+  // --- MAIN World Prompt Bridge (#1 ClickFix & #5 Wildcard postMessage Modal) ---
+  function sendMainDecision(id, allow) {
+    document.dispatchEvent(new CustomEvent(DECISION_EVENT, { detail: { id, allow } }));
+  }
+
+  document.addEventListener(PROMPT_EVENT, (event) => {
+    const detail = event?.detail;
+    if (!detail || typeof detail.id !== 'string') return;
+    if (isCurrentSiteAllowlisted()) {
+      sendMainDecision(detail.id, true);
+      return;
+    }
+
+    if (detail.kind === 'clickfix') {
+      if (!protectionState.clickfixGuard) {
+        sendMainDecision(detail.id, true);
+        return;
+      }
+      openGuardModal({
+        title: 'Suspicious Clipboard Write Blocked',
+        description: 'This page silently tried to write a shell or loader command to your clipboard (ClickFix / fake CAPTCHA pattern).',
+        fields: [
+          { label: 'Current site', value: location.hostname },
+          { label: 'Attempted clipboard payload', value: truncatePreview(detail.payload) }
+        ],
+        actions: [
+          {
+            label: 'Block Write',
+            variant: 'primary',
+            onClick: () => sendMainDecision(detail.id, false)
+          },
+          {
+            label: 'Allow Write',
+            variant: 'danger',
+            confirm: {
+              title: 'Confirm Clipboard Write',
+              description: 'This shell or loader command will be written to your clipboard.',
+              confirmLabel: 'Confirm Allow'
+            },
+            onClick: () => sendMainDecision(detail.id, true)
+          },
+          {
+            label: 'Trust This Site',
+            confirm: {
+              title: 'Confirm Trust Site',
+              description: `All fingerprint blending and page guards will be paused on ${location.hostname}, and this write will proceed.`,
+              confirmLabel: 'Confirm Trust'
+            },
+            onClick: () => {
+              trustCurrentSite();
+              sendMainDecision(detail.id, true);
+            }
+          }
+        ]
+      });
+      return;
+    }
+
+    if (detail.kind === 'postmessage') {
+      if (protectionState.postMessageGuardMode !== 'modal') {
+        sendMainDecision(detail.id, true);
+        return;
+      }
+      openGuardModal({
+        title: 'Wildcard postMessage Token Leak',
+        description: 'This page attempted to broadcast a JWT or secret token using targetOrigin "*". Any embedded frame could read it.',
+        fields: [
+          { label: 'Current site', value: location.hostname },
+          { label: 'Matched snippet', value: maskSecretPreview(detail.preview) }
+        ],
+        actions: [
+          {
+            label: 'Block Message',
+            variant: 'primary',
+            onClick: () => sendMainDecision(detail.id, false)
+          },
+          {
+            label: 'Allow Message',
+            variant: 'danger',
+            confirm: {
+              title: 'Confirm Wildcard Broadcast',
+              description: 'The token-bearing postMessage will be sent with targetOrigin "*".',
+              confirmLabel: 'Confirm Allow'
+            },
+            onClick: () => sendMainDecision(detail.id, true)
+          },
+          {
+            label: 'Trust This Site',
+            confirm: {
+              title: 'Confirm Trust Site',
+              description: `All fingerprint blending and page guards will be paused on ${location.hostname}, and this message will be sent.`,
+              confirmLabel: 'Confirm Trust'
+            },
+            onClick: () => {
+              trustCurrentSite();
+              sendMainDecision(detail.id, true);
+            }
+          }
+        ]
+      });
+    }
+  }, true);
+
+  // --- Guard #2: OAuth Consent & Device-Code Scope Guard ---
+  const OAUTH_CAPABILITY_RULES = [
+    { re: /\b(?:mail\.readwrite|mail\.send|mail\.read|https:\/\/mail\.google\.com\/|read,?\s*compose,?\s*send,?\s*and\s*permanently\s*delete\s*all\s*your\s*email)\b/i, label: 'Read or send your emails' },
+    { re: /\b(?:offline_access|access_type=offline|have\s*offline\s*access)\b/i, label: 'Keep background access when you are away' },
+    { re: /\b(?:files\.readwrite\.all|https:\/\/www\.googleapis\.com\/auth\/drive(?:\.file)?|see,\s*edit,\s*create,\s*and\s*delete\s*all\s*of\s*your\s*google\s*drive\s*files)\b/i, label: 'Read, modify, or delete cloud files' },
+    { re: /\b(?:delete_repo|public_repo|repo|full\s*control\s*of\s*private\s*repositories)\b/i, label: 'Full read/write access to repositories' },
+    { re: /\b(?:admin:org|write:org|directory\.readwrite\.all|user\.readwrite\.all|admin)\b/i, label: 'Administrative access to accounts or organizations' },
+    { re: /\b(?:user:email|https:\/\/www\.googleapis\.com\/auth\/userinfo\.email)\b/i, label: 'Read your account email addresses' }
+  ];
+
+  function isOAuthConsentPage() {
+    const host = normalizeHost(location.hostname);
+    if (host === 'accounts.google.com') return true;
+    if (host === 'login.microsoftonline.com') return true;
+    if (host === 'github.com' && (location.pathname.startsWith('/login/oauth') || location.pathname.startsWith('/login/device'))) {
+      return true;
+    }
+    return false;
+  }
+
+  function detectOAuthCapabilities() {
+    const params = new URLSearchParams(location.search);
+    const haystack = [
+      params.get('scope') || '',
+      params.get('access_type') || '',
+      document.body?.innerText?.slice(0, 6000) || ''
+    ].join('\n');
+
+    const found = [];
+    for (const rule of OAUTH_CAPABILITY_RULES) {
+      if (rule.re.test(haystack) && !found.includes(rule.label)) {
+        found.push(rule.label);
+      }
+    }
+    return found;
+  }
+
+  function evaluateOAuthBanner() {
+    if (window !== window.top) return;
+    if (!protectionState.oauthScopeGuard || isCurrentSiteAllowlisted() || !isOAuthConsentPage()) {
+      if (oauthBannerHost) {
+        oauthBannerHost.remove();
+        oauthBannerHost = null;
+      }
+      return;
+    }
+
+    const capabilities = detectOAuthCapabilities();
+    if (capabilities.length === 0) return;
+    if (oauthBannerHost && document.contains(oauthBannerHost)) return;
+
+    oauthBannerHost = mountTopWarningBanner({
+      attrName: 'oauth-banner',
+      titleText: 'High-Privilege OAuth Access Requested',
+      summaryText: `Before clicking Allow, verify you trust this app to: ${capabilities.join(' • ')}.`,
+      leaveLabel: 'Cancel & Leave',
+      onLeave: leaveCurrentPageSafely
+    });
+  }
+
+  if (isOAuthConsentPage() && window === window.top) {
+    let oauthTimer = null;
+    const scheduleOAuthCheck = () => {
+      if (oauthTimer) clearTimeout(oauthTimer);
+      oauthTimer = setTimeout(evaluateOAuthBanner, 250);
+    };
+    document.addEventListener('DOMContentLoaded', scheduleOAuthCheck, { once: true });
+    const oauthObserver = new MutationObserver(scheduleOAuthCheck);
+    if (document.documentElement) {
+      oauthObserver.observe(document.documentElement, { childList: true, subtree: true });
+    }
+  }
+
+  // --- Guard #3: blob: and data: URL Credential Guard ---
+  function isBlobOrDataPage() {
+    return location.protocol === 'blob:' || location.protocol === 'data:';
+  }
+
+  function pageHasCredentialFields() {
+    return Boolean(
+      document.querySelector(
+        'input[type="password"], input[autocomplete^="cc-"], input[autocomplete="current-password"], input[autocomplete="new-password"]'
+      )
+    );
+  }
+
+  function removeBlobOverlay() {
+    if (blobOverlayHost) {
+      blobOverlayHost.remove();
+      blobOverlayHost = null;
+    }
+  }
+
+  function evaluateBlobDataOverlay() {
+    if (!isBlobOrDataPage() || blobGuardBypassed || !protectionState.blobDataCredentialGuard || isCurrentSiteAllowlisted()) {
+      removeBlobOverlay();
+      return;
+    }
+    if (!pageHasCredentialFields()) return;
+    if (blobOverlayHost && document.contains(blobOverlayHost)) return;
+
+    const p = getUiPalette();
+    const host = document.createElement('div');
+    host.setAttribute('data-multitools-guard', 'blob-overlay');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
+    const shadow = host.attachShadow({ mode: 'closed' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      :host { all: initial; }
+      * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .backdrop {
+        position: fixed; inset: 0; z-index: 2147483647;
+        background: rgba(8, 10, 16, 0.94);
+        display: flex; align-items: center; justify-content: center; padding: 20px;
+      }
+      .card {
+        width: 100%; max-width: 480px; border-radius: 12px;
+        background: ${p.bg}; color: ${p.text};
+        border: 1px solid ${p.danger};
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        padding: 20px; display: flex; flex-direction: column; gap: 12px;
+      }
+      h2 { margin: 0; font-size: 16px; font-weight: 700; color: ${p.danger}; }
+      p { margin: 0; font-size: 13px; line-height: 1.5; color: ${p.muted}; }
+      .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+      button {
+        border: 1px solid ${p.border}; background: ${p.bgSubtle}; color: ${p.text};
+        border-radius: 8px; padding: 8px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+      }
+      button.primary { background: ${p.accent}; border-color: ${p.accent}; color: #fff; }
+      button.danger { background: ${p.dangerSoft}; border-color: ${p.danger}; color: ${p.danger}; }
+    `;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'backdrop';
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const title = document.createElement('h2');
+    title.textContent = `Credential Form Inside Local ${location.protocol} URL`;
+
+    const desc = document.createElement('p');
+    desc.textContent = 'This page is served from an untrusted local blob: or data: URL instead of a verified website domain and contains password or payment inputs.';
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const leaveBtn = document.createElement('button');
+    leaveBtn.type = 'button';
+    leaveBtn.className = 'primary';
+    leaveBtn.textContent = 'Leave Page';
+    leaveBtn.addEventListener('click', leaveCurrentPageSafely);
+
+    const proceedBtn = document.createElement('button');
+    proceedBtn.type = 'button';
+    proceedBtn.className = 'danger';
+    proceedBtn.textContent = 'Proceed Anyway';
+    proceedBtn.addEventListener('click', () => {
+      openGuardModal({
+        title: 'Confirm Entering Local Blob/Data Form',
+        description: `Only proceed if you intentionally opened this local ${location.protocol} page. Phishing kits often use local URLs to bypass domain checks.`,
+        fields: [{ label: 'Page scheme', value: location.protocol }],
+        actions: [
+          { label: 'Stay Protected', variant: 'primary' },
+          {
+            label: 'Confirm Proceed',
+            variant: 'danger',
+            onClick: () => {
+              blobGuardBypassed = true;
+              removeBlobOverlay();
+            }
+          }
+        ]
+      });
+    });
+
+    actions.append(proceedBtn, leaveBtn);
+    card.append(title, desc, actions);
+    backdrop.appendChild(card);
+    shadow.append(style, backdrop);
+    (document.documentElement || document.body).appendChild(host);
+    blobOverlayHost = host;
+  }
+
+  if (isBlobOrDataPage()) {
+    document.addEventListener('DOMContentLoaded', evaluateBlobDataOverlay, { once: true });
+    const blobObserver = new MutationObserver(evaluateBlobDataOverlay);
+    if (document.documentElement) {
+      blobObserver.observe(document.documentElement, { childList: true, subtree: true });
+    }
+  }
+
+  // --- Guard #4: Click-Time Link Swap (Hover Spoofing) Guard ---
+  const anchorInitialRoots = new WeakMap();
+
+  function getAnchorRootDomain(anchor) {
+    const rawHref = anchor?.getAttribute?.('href');
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:')) return '';
+    try {
+      const parsed = new URL(anchor.href, location.href);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return getRootDomain(parsed.hostname);
+    } catch {
+      return '';
+    }
+  }
+
+  function recordAnchorOrigin(event) {
+    if (!protectionState.linkSwapGuard || isCurrentSiteAllowlisted()) return;
+    const anchor = event.target?.closest?.('a[href]');
+    if (!anchor) return;
+    const root = getAnchorRootDomain(anchor);
+    if (root) anchorInitialRoots.set(anchor, root);
+  }
+
+  document.addEventListener('pointerenter', recordAnchorOrigin, true);
+  document.addEventListener('mousedown', recordAnchorOrigin, true);
+
+  document.addEventListener('click', (event) => {
+    if (!protectionState.linkSwapGuard || isCurrentSiteAllowlisted()) return;
+    const anchor = event.target?.closest?.('a[href]');
+    if (!anchor) return;
+    const initialRoot = anchorInitialRoots.get(anchor);
+    const currentRoot = getAnchorRootDomain(anchor);
+    anchorInitialRoots.delete(anchor);
+    if (!initialRoot || !currentRoot || initialRoot === currentRoot) return;
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    const destHref = anchor.href;
+    const openTarget = anchor.target === '_blank' ? '_blank' : '_self';
+
+    openGuardModal({
+      title: 'Link Destination Changed on Click',
+      description: 'This link pointed to a different domain when you hovered or pressed it than when the click completed.',
+      fields: [
+        { label: 'Initial domain', value: initialRoot },
+        { label: 'Swapped destination', value: truncatePreview(destHref, 260) }
+      ],
+      actions: [
+        { label: 'Cancel Navigation', variant: 'primary' },
+        {
+          label: 'Continue to New Site',
+          variant: 'danger',
+          confirm: {
+            title: 'Confirm Swapped Destination',
+            description: `You will navigate to ${currentRoot} instead of ${initialRoot}.`,
+            confirmLabel: 'Confirm Continue'
+          },
+          onClick: () => {
+            if (openTarget === '_blank') {
+              window.open(destHref, '_blank', 'noopener');
+            } else {
+              location.assign(destHref);
+            }
+          }
+        },
+        {
+          label: 'Trust This Site',
+          confirm: {
+            title: 'Confirm Trust Site',
+            description: `All fingerprint blending and page guards will be paused on ${location.hostname}, and navigation will proceed.`,
+            confirmLabel: 'Confirm Trust'
+          },
+          onClick: () => {
+            trustCurrentSite();
+            if (openTarget === '_blank') {
+              window.open(destHref, '_blank', 'noopener');
+            } else {
+              location.assign(destHref);
+            }
+          }
+        }
+      ]
+    });
+  }, true);
+
+  // --- Guard #6: Background-Tab Redirect Alert Listener ---
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type !== 'BG_TAB_REDIRECT_ALERT') return;
+    if (!protectionState.reverseTabnabGuard || isCurrentSiteAllowlisted()) return;
+    if (bgRedirectBannerHost) bgRedirectBannerHost.remove();
+    bgRedirectBannerHost = mountTopWarningBanner({
+      attrName: 'bg-redirect-banner',
+      titleText: 'Background Tab Redirected',
+      summaryText: `This tab was navigated from ${message.fromOrigin || 'another site'} to ${location.hostname} while inactive. Verify this is not a spoofed login page.`,
+      leaveLabel: 'Go Back',
+      onLeave: leaveCurrentPageSafely
+    });
   });
 })();

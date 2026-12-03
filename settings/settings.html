@@ -182,6 +182,73 @@
                 <span class="slider"></span>
               </span>
             </label>
+
+            <label class="qol-card" for="clickfixGuardToggle">
+              <div class="qol-info">
+                <div class="qol-title">ClickFix / Fake CAPTCHA Payload Guard</div>
+                <div class="qol-desc">Block and warn when a page silently writes shell or loader commands to your clipboard.</div>
+              </div>
+              <span class="switch">
+                <input id="clickfixGuardToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="oauthScopeToggle">
+              <div class="qol-info">
+                <div class="qol-title">OAuth Consent &amp; Device-Code Scope Guard</div>
+                <div class="qol-desc">Summarize high-privilege permissions on Google, Microsoft, and GitHub consent pages.</div>
+              </div>
+              <span class="switch">
+                <input id="oauthScopeToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="blobDataCredToggle">
+              <div class="qol-info">
+                <div class="qol-title">Blob &amp; Data URL Credential Guard</div>
+                <div class="qol-desc">Block password and payment forms served inside local blob or data URLs.</div>
+              </div>
+              <span class="switch">
+                <input id="blobDataCredToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="linkSwapGuardToggle">
+              <div class="qol-info">
+                <div class="qol-title">Click-Time Link Swap Guard</div>
+                <div class="qol-desc">Warn when a link changes its destination root domain between hover/press and click.</div>
+              </div>
+              <span class="switch">
+                <input id="linkSwapGuardToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <div class="qol-card">
+              <div class="qol-info">
+                <div class="qol-title">Wildcard postMessage Token Leak Guard</div>
+                <div class="qol-desc">Protect JWTs and bearer tokens broadcast via wildcard cross-frame messages.</div>
+              </div>
+              <select id="postMessageModeSelect" class="qol-select" aria-label="Wildcard postMessage Token Leak Guard">
+                <option value="off">Off</option>
+                <option value="silent">Silent (Redact Tokens)</option>
+                <option value="modal">Modal (Block / Allow)</option>
+              </select>
+            </div>
+
+            <label class="qol-card" for="reverseTabnabToggle">
+              <div class="qol-info">
+                <div class="qol-title">Reverse Tabnabbing &amp; Background Nav Guard</div>
+                <div class="qol-desc">Strip cross-origin opener links and alert if a background tab redirects unexpectedly.</div>
+              </div>
+              <span class="switch">
+                <input id="reverseTabnabToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
           </div>
         </div>
 

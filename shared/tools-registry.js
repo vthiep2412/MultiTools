@@ -217,10 +217,16 @@ export const DEFAULT_STATE = {
     unicodeDomainWarning: true,
     fingerprintMode: 'standard',
     fingerprintOptions: { ...FINGERPRINT_PRESETS.standard },
-    clipboardCopyGuard: true,
+    clipboardCopyGuard: false,
     crossOriginFormGuard: true,
     secretPasteGuard: false,
     fullscreenLoginGuard: false,
+    clickfixGuard: true,
+    oauthScopeGuard: true,
+    blobDataCredentialGuard: true,
+    linkSwapGuard: false,
+    postMessageGuardMode: 'off',
+    reverseTabnabGuard: true,
     protectionAllowlist: [],
     allowedFormTargets: []
   },
@@ -296,16 +302,35 @@ export function normalizeState(raw = {}) {
           : Boolean(rawProtection.unicodeDomainWarning),
       fingerprintMode,
       fingerprintOptions,
-      clipboardCopyGuard:
-        rawProtection.clipboardCopyGuard === undefined
-          ? true
-          : Boolean(rawProtection.clipboardCopyGuard),
+      clipboardCopyGuard: Boolean(rawProtection.clipboardCopyGuard),
       crossOriginFormGuard:
         rawProtection.crossOriginFormGuard === undefined
           ? true
           : Boolean(rawProtection.crossOriginFormGuard),
       secretPasteGuard: Boolean(rawProtection.secretPasteGuard),
       fullscreenLoginGuard: Boolean(rawProtection.fullscreenLoginGuard),
+      clickfixGuard:
+        rawProtection.clickfixGuard === undefined
+          ? true
+          : Boolean(rawProtection.clickfixGuard),
+      oauthScopeGuard:
+        rawProtection.oauthScopeGuard === undefined
+          ? true
+          : Boolean(rawProtection.oauthScopeGuard),
+      blobDataCredentialGuard:
+        rawProtection.blobDataCredentialGuard === undefined
+          ? true
+          : Boolean(rawProtection.blobDataCredentialGuard),
+      linkSwapGuard: Boolean(rawProtection.linkSwapGuard),
+      postMessageGuardMode:
+        rawProtection.postMessageGuardMode === 'silent' ||
+        rawProtection.postMessageGuardMode === 'modal'
+          ? rawProtection.postMessageGuardMode
+          : 'off',
+      reverseTabnabGuard:
+        rawProtection.reverseTabnabGuard === undefined
+          ? true
+          : Boolean(rawProtection.reverseTabnabGuard),
       protectionAllowlist: normalizeDomainList(rawProtection.protectionAllowlist),
       allowedFormTargets: normalizeFormTargets(rawProtection.allowedFormTargets)
     },

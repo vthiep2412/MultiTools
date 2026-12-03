@@ -31,6 +31,12 @@ const clipboardGuardToggle = document.getElementById('clipboardGuardToggle');
 const crossOriginFormToggle = document.getElementById('crossOriginFormToggle');
 const secretPasteToggle = document.getElementById('secretPasteToggle');
 const fullscreenLoginToggle = document.getElementById('fullscreenLoginToggle');
+const clickfixGuardToggle = document.getElementById('clickfixGuardToggle');
+const oauthScopeToggle = document.getElementById('oauthScopeToggle');
+const blobDataCredToggle = document.getElementById('blobDataCredToggle');
+const linkSwapGuardToggle = document.getElementById('linkSwapGuardToggle');
+const postMessageModeSelect = document.getElementById('postMessageModeSelect');
+const reverseTabnabToggle = document.getElementById('reverseTabnabToggle');
 const protectionNotice = document.getElementById('protectionNotice');
 
 const fpModeButtons = Array.from(document.querySelectorAll('[data-fp-mode]'));
@@ -410,6 +416,12 @@ function renderQolSwitches() {
   crossOriginFormToggle.checked = currentState.protection.crossOriginFormGuard;
   secretPasteToggle.checked = currentState.protection.secretPasteGuard;
   fullscreenLoginToggle.checked = currentState.protection.fullscreenLoginGuard;
+  clickfixGuardToggle.checked = currentState.protection.clickfixGuard;
+  oauthScopeToggle.checked = currentState.protection.oauthScopeGuard;
+  blobDataCredToggle.checked = currentState.protection.blobDataCredentialGuard;
+  linkSwapGuardToggle.checked = currentState.protection.linkSwapGuard;
+  postMessageModeSelect.value = currentState.protection.postMessageGuardMode;
+  reverseTabnabToggle.checked = currentState.protection.reverseTabnabGuard;
   renderFingerprintControls();
   renderAllowlist();
 }
@@ -480,6 +492,30 @@ secretPasteToggle.addEventListener('change', () => {
 
 fullscreenLoginToggle.addEventListener('change', () => {
   saveProtectionAndSync({ fullscreenLoginGuard: fullscreenLoginToggle.checked });
+});
+
+clickfixGuardToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ clickfixGuard: clickfixGuardToggle.checked });
+});
+
+oauthScopeToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ oauthScopeGuard: oauthScopeToggle.checked });
+});
+
+blobDataCredToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ blobDataCredentialGuard: blobDataCredToggle.checked });
+});
+
+linkSwapGuardToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ linkSwapGuard: linkSwapGuardToggle.checked });
+});
+
+postMessageModeSelect.addEventListener('change', () => {
+  saveProtectionAndSync({ postMessageGuardMode: postMessageModeSelect.value });
+});
+
+reverseTabnabToggle.addEventListener('change', () => {
+  saveProtectionAndSync({ reverseTabnabGuard: reverseTabnabToggle.checked });
 });
 
 function openConfirmModal({ title, description, confirmLabel }) {
