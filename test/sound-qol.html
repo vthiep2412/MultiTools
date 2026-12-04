@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sound &amp; QOL Tests — MultiTools</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>Sound Control &amp; QOL Tests</h1>
+      <div class="topbar-right">
+        <nav class="nav-links">
+          <a href="index.html">← Hub</a>
+          <a href="fingerprint.html">Fingerprint</a>
+          <a href="guards.html">Page Guards</a>
+          <a href="anti-tracking.html">Extra Anti-Tracking</a>
+        </nav>
+        <button id="testThemeBtn" class="theme-btn" type="button">Theme: Device</button>
+      </div>
+    </header>
+
+    <section id="sound-control" class="card">
+      <h2>Sound Control (0%–200%, Mute, Solo)</h2>
+      <p>Play a continuous tone below, then open the MultiTools popup to test 0%–200% gain, mute, reset, and multi-tab solo.</p>
+      <div class="btn-row">
+        <button id="playToneBtn" class="primary" type="button">Play Test Tone</button>
+        <button id="stopToneBtn" type="button">Stop Tone</button>
+      </div>
+      <div id="audioStatus" class="log">Idle.</div>
+    </section>
+
+    <section id="tab-freeze" class="card">
+      <h2>Tab Freeze / Unload &amp; Failure Notification</h2>
+      <p>Enable <strong>Tab Freeze / Unload</strong> in Settings &rarr; QOL. Right-click this tab (or extension icon) and select <strong>Unload This Tab</strong>.</p>
+      <ul class="sublinks">
+        <li>Normal unload: have at least 2 tabs open in the window.</li>
+        <li>Failure notification: close all other tabs so this is the sole tab in the window, then click <strong>Unload This Tab</strong> to trigger the Windows notification.</li>
+      </ul>
+    </section>
+
+    <section id="ctrl-s" class="card">
+      <h2>Block Ctrl+S / Save Page</h2>
+      <p>Enable <strong>Block Ctrl+S</strong> in Settings &rarr; QOL, reload this page, and press <code>Ctrl+S</code> (or <code>Cmd+S</code>). The browser Save dialog should not open.</p>
+      <div id="ctrlSLog" class="log">Press Ctrl+S while this page is focused...</div>
+    </section>
+
+    <section id="mouse-nav" class="card">
+      <h2>Block Mouse Side Navigation</h2>
+      <p>Enable <strong>Block Mouse Side Nav</strong> in Settings &rarr; QOL, reload, then click your mouse Back/Forward side buttons (buttons 3 / 4).</p>
+      <div class="btn-row">
+        <button id="pushHistoryBtn" type="button">Push Dummy History State</button>
+      </div>
+      <div id="mouseNavLog" class="log">Waiting for pointer/mouse events...</div>
+    </section>
+
+    <section id="spotify" class="card">
+      <h2>Spotify Unlocker</h2>
+      <p>Spotify Unlocker only injects on <code>https://open.spotify.com/*</code> when enabled in Settings &rarr; QOL.</p>
+      <a href="https://open.spotify.com/" target="_blank" rel="noopener">Open Spotify Web Player &rarr;</a>
+    </section>
+  </div>
+
+  <script src="theme.js"></script>
+  <script src="sound-qol.js"></script>
+</body>
+</html>

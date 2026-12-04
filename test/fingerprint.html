@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fingerprint Blending Tests — MultiTools</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>Fingerprint Blending Inspector</h1>
+      <div class="topbar-right">
+        <nav class="nav-links">
+          <a href="index.html">← Hub</a>
+          <a href="sound-qol.html">Sound &amp; QOL</a>
+          <a href="guards.html">Page Guards</a>
+          <a href="anti-tracking.html">Extra Anti-Tracking</a>
+        </nav>
+        <button id="testThemeBtn" class="theme-btn" type="button">Theme: Device</button>
+      </div>
+    </header>
+
+    <section id="navigator" class="card">
+      <h2>Navigator &amp; Battery</h2>
+      <p>Checks <code>hardwareConcurrency</code>, <code>maxTouchPoints</code>, <code>connection</code>, and <code>getBattery()</code>.</p>
+      <pre id="navOut">Pending...</pre>
+    </section>
+
+    <section id="media" class="card">
+      <h2>Media Devices Stub</h2>
+      <p>Checks <code>navigator.mediaDevices.enumerateDevices()</code>.</p>
+      <pre id="mediaOut">Pending...</pre>
+    </section>
+
+    <section id="webrtc" class="card">
+      <h2>WebRTC Local ICE Candidates</h2>
+      <p>Creates a local <code>RTCPeerConnection</code> and logs gathered ICE candidates.</p>
+      <pre id="webrtcOut">Pending...</pre>
+    </section>
+
+    <section id="screen" class="card">
+      <h2>Screen Depth &amp; Resolution</h2>
+      <p>Checks <code>screen.width</code>, <code>height</code>, <code>availWidth</code>, <code>availHeight</code>, <code>colorDepth</code>, <code>pixelDepth</code>.</p>
+      <pre id="screenOut">Pending...</pre>
+    </section>
+
+    <section id="webgl" class="card">
+      <h2>WebGL Vendor &amp; Renderer</h2>
+      <p>Reads standard and <code>WEBGL_debug_renderer_info</code> parameters.</p>
+      <pre id="webglOut">Pending...</pre>
+    </section>
+
+    <section id="canvas-audio" class="card">
+      <h2>Canvas &amp; Audio Farbling</h2>
+      <p>Computes deterministic hashes of a 2D canvas readback and an <code>OfflineAudioContext</code> buffer.</p>
+      <pre id="canvasAudioOut">Pending...</pre>
+    </section>
+
+    <section id="fonts" class="card">
+      <h2>Local Font Probing</h2>
+      <p>Checks <code>document.fonts.check(...)</code> for common system vs niche fonts.</p>
+      <pre id="fontsOut">Pending...</pre>
+    </section>
+  </div>
+
+  <script src="theme.js"></script>
+  <script src="fingerprint.js"></script>
+</body>
+</html>

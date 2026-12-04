@@ -24,7 +24,11 @@ const enabledCountEl = document.getElementById('enabledCount');
 const availableCountEl = document.getElementById('availableCount');
 
 const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
+const tabDebugFreezeToggle = document.getElementById('tabDebugFreezeToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
+const blockCtrlSSaveToggle = document.getElementById('blockCtrlSSaveToggle');
+const blockMouseSideNavToggle = document.getElementById('blockMouseSideNavToggle');
+const tabDebugFreezeNotice = document.getElementById('tabDebugFreezeNotice');
 const tabFreezeNotice = document.getElementById('tabFreezeNotice');
 const unicodeWarningToggle = document.getElementById('unicodeWarningToggle');
 const clipboardGuardToggle = document.getElementById('clipboardGuardToggle');
@@ -44,6 +48,14 @@ const fpModeBanner = document.getElementById('fpModeBanner');
 const fpCustomPanel = document.getElementById('fpCustomPanel');
 const fpResetBtn = document.getElementById('fpResetBtn');
 const fpOptionsListEl = document.getElementById('fpOptionsList');
+
+const extraAtButtons = Array.from(document.querySelectorAll('[data-extra-at]'));
+const extraAtCountEl = document.getElementById('extraAntiTrackingCount');
+const extraAtBox = document.getElementById('extraAntiTrackingBox');
+const extraAtInput = document.getElementById('extraAntiTrackingInput');
+const addExtraAtBtn = document.getElementById('addExtraAntiTrackingBtn');
+const extraAtNotice = document.getElementById('extraAntiTrackingNotice');
+const extraAtChipsEl = document.getElementById('extraAntiTrackingChips');
 
 const allowlistCountEl = document.getElementById('allowlistCount');
 const allowlistInput = document.getElementById('allowlistInput');
@@ -365,40 +377,80 @@ function renderFingerprintControls() {
   }
 }
 
+function renderDomainChipList(chipsEl, list, emptyText, onRemove, disabled = false) {
+  chipsEl.replaceChildren();
+  if (list.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'qol-desc';
+    empty.textContent = emptyText;
+    chipsEl.appendChild(empty);
+    return;
+  }
+
+  for (const host of list) {
+    const chip = document.createElement('span');
+    chip.className = 'domain-chip';
+
+    const label = document.createElement('span');
+    label.textContent = host;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'chip-remove';
+    removeBtn.textContent = '×';
+    removeBtn.title = `Remove ${host}`;
+    removeBtn.setAttribute('aria-label', `Remove ${host}`);
+    removeBtn.disabled = disabled;
+    removeBtn.addEventListener('click', () => onRemove(host));
+
+    chip.append(label, removeBtn);
+    chipsEl.appendChild(chip);
+  }
+}
+
+function renderExtraAntiTracking() {
+  if (!currentState) return;
+  const mode = currentState.protection.extraAntiTracking || 'off';
+  const isSpecific = mode === 'on';
+  const sites = currentState.protection.extraAntiTrackingSites || [];
+
+  for (const btn of extraAtButtons) {
+    const active = btn.dataset.extraAt === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  }
+
+  extraAtCountEl.textContent = String(sites.length);
+  extraAtBox.hidden = !isSpecific && sites.length === 0;
+  extraAtBox.classList.toggle('is-disabled', !isSpecific);
+  extraAtInput.disabled = !isSpecific;
+  addExtraAtBtn.disabled = !isSpecific;
+
+  renderDomainChipList(
+    extraAtChipsEl,
+    sites,
+    'No sites added yet.',
+    (host) => {
+      const nextSites = sites.filter((item) => item !== host);
+      saveProtectionAndSync({ extraAntiTrackingSites: nextSites });
+    },
+    !isSpecific
+  );
+}
+
 function renderAllowlist() {
   if (!currentState) return;
   const list = currentState.protection.protectionAllowlist || [];
   allowlistCountEl.textContent = String(list.length);
-  allowlistChipsEl.replaceChildren();
-
-  if (list.length === 0) {
-    const empty = document.createElement('span');
-    empty.className = 'qol-desc';
-    empty.textContent = 'No trusted sites added.';
-    allowlistChipsEl.appendChild(empty);
-  } else {
-    for (const host of list) {
-      const chip = document.createElement('span');
-      chip.className = 'domain-chip';
-
-      const label = document.createElement('span');
-      label.textContent = host;
-
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button';
-      removeBtn.className = 'chip-remove';
-      removeBtn.textContent = '×';
-      removeBtn.title = `Remove ${host}`;
-      removeBtn.setAttribute('aria-label', `Remove ${host}`);
-      removeBtn.addEventListener('click', () => {
-        const nextList = list.filter((item) => item !== host);
-        saveProtectionAndSync({ protectionAllowlist: nextList });
-      });
-
-      chip.append(label, removeBtn);
-      allowlistChipsEl.appendChild(chip);
+  renderDomainChipList(
+    allowlistChipsEl,
+    list,
+    'No trusted sites added.',
+    (host) => {
+      const nextList = list.filter((item) => item !== host);
+      saveProtectionAndSync({ protectionAllowlist: nextList });
     }
-  }
+  );
 
   const formTargets = currentState.protection.allowedFormTargets || [];
   formTargetsRow.hidden = formTargets.length === 0;
@@ -410,7 +462,10 @@ function renderAllowlist() {
 function renderQolSwitches() {
   if (!currentState) return;
   spotifyToggle.checked = currentState.qol.spotifyUnlocker;
+  tabDebugFreezeToggle.checked = currentState.qol.tabDebugFreezeMenu;
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
+  blockCtrlSSaveToggle.checked = currentState.qol.blockCtrlSSave;
+  blockMouseSideNavToggle.checked = currentState.qol.blockMouseSideNav;
   unicodeWarningToggle.checked = currentState.protection.unicodeDomainWarning;
   clipboardGuardToggle.checked = currentState.protection.clipboardCopyGuard;
   crossOriginFormToggle.checked = currentState.protection.crossOriginFormGuard;
@@ -423,6 +478,7 @@ function renderQolSwitches() {
   postMessageModeSelect.value = currentState.protection.postMessageGuardMode;
   reverseTabnabToggle.checked = currentState.protection.reverseTabnabGuard;
   renderFingerprintControls();
+  renderExtraAntiTracking();
   renderAllowlist();
 }
 
@@ -432,7 +488,11 @@ async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
     currentState = await saveState({ protection: protectionPartial });
     renderQolSwitches();
     if (syncScripts) {
-      await chrome.runtime.sendMessage({ type: 'SYNC_PROTECTION' });
+      const res = await chrome.runtime.sendMessage({ type: 'SYNC_PROTECTION' });
+      if (res && res.ok === false) {
+        protectionNotice.textContent = res.error || 'Failed to sync protection scripts.';
+        protectionNotice.hidden = false;
+      }
     }
   } catch {
     protectionNotice.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
@@ -440,39 +500,57 @@ async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
   }
 }
 
-spotifyToggle.addEventListener('change', async () => {
-  try {
-    currentState = await saveState({
-      qol: { spotifyUnlocker: spotifyToggle.checked }
-    });
-    await chrome.runtime.sendMessage({ type: 'SYNC_QOL' });
-  } catch {
-    tabFreezeNotice.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
-    tabFreezeNotice.hidden = false;
-  }
-});
-
-tabFreezeToggle.addEventListener('change', async () => {
+async function saveQolAndSync(qolPartial) {
   tabFreezeNotice.hidden = true;
   try {
-    currentState = await saveState({
-      qol: { tabFreezeMenu: tabFreezeToggle.checked }
-    });
-    const res = await chrome.runtime.sendMessage({ type: 'SYNC_QOL' });
-    if (tabFreezeToggle.checked && res?.tabMenuResult) {
-      if (!res.tabMenuResult.ok) {
-        tabFreezeNotice.textContent = 'Tab right-click menu is unavailable in this browser version.';
-        tabFreezeNotice.hidden = false;
-      } else if (!res.tabMenuResult.hasTabContext) {
-        tabFreezeNotice.textContent = 'Tab strip menu is not supported in this browser; added to extension icon right-click instead.';
-        tabFreezeNotice.hidden = false;
-      }
-    }
+    currentState = await saveState({ qol: qolPartial });
+    renderQolSwitches();
+    return await chrome.runtime.sendMessage({ type: 'SYNC_QOL' });
   } catch {
     tabFreezeNotice.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
     tabFreezeNotice.hidden = false;
+    return null;
   }
+}
+
+spotifyToggle.addEventListener('change', () => {
+  saveQolAndSync({ spotifyUnlocker: spotifyToggle.checked });
 });
+
+blockCtrlSSaveToggle.addEventListener('change', () => {
+  saveQolAndSync({ blockCtrlSSave: blockCtrlSSaveToggle.checked });
+});
+
+blockMouseSideNavToggle.addEventListener('change', () => {
+  saveQolAndSync({ blockMouseSideNav: blockMouseSideNavToggle.checked });
+});
+
+function bindTabMenuToggle(toggleEl, noticeEl, stateKey) {
+  toggleEl.addEventListener('change', async () => {
+    noticeEl.hidden = true;
+    try {
+      currentState = await saveState({
+        qol: { [stateKey]: toggleEl.checked }
+      });
+      const res = await chrome.runtime.sendMessage({ type: 'SYNC_QOL' });
+      if (toggleEl.checked && res?.tabMenuResult) {
+        if (!res.tabMenuResult.ok) {
+          noticeEl.textContent = 'Tab right-click menu is unavailable in this browser version.';
+          noticeEl.hidden = false;
+        } else if (!res.tabMenuResult.hasTabContext) {
+          noticeEl.textContent = 'Tab strip menu is not supported in this browser; added to extension icon right-click instead.';
+          noticeEl.hidden = false;
+        }
+      }
+    } catch {
+      noticeEl.textContent = 'Extension was reloaded. Refresh this Settings page and try again.';
+      noticeEl.hidden = false;
+    }
+  });
+}
+
+bindTabMenuToggle(tabDebugFreezeToggle, tabDebugFreezeNotice, 'tabDebugFreezeMenu');
+bindTabMenuToggle(tabFreezeToggle, tabFreezeNotice, 'tabFreezeMenu');
 
 unicodeWarningToggle.addEventListener('change', () => {
   saveProtectionAndSync({ unicodeDomainWarning: unicodeWarningToggle.checked }, false);
@@ -593,6 +671,41 @@ fpResetBtn.addEventListener('click', () => {
     fingerprintMode: 'custom',
     fingerprintOptions: { ...FINGERPRINT_PRESETS.standard }
   });
+});
+
+for (const btn of extraAtButtons) {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.extraAt;
+    if (!mode) return;
+    extraAtNotice.hidden = true;
+    saveProtectionAndSync({ extraAntiTracking: mode });
+  });
+}
+
+function handleAddExtraAntiTrackingSite() {
+  if (currentState?.protection?.extraAntiTracking !== 'on') return;
+  extraAtNotice.hidden = true;
+  const host = normalizeDomainEntry(extraAtInput.value);
+  if (!host) {
+    extraAtNotice.textContent = 'Enter a valid domain name (for example: example.com).';
+    extraAtNotice.hidden = false;
+    return;
+  }
+  const existing = currentState.protection.extraAntiTrackingSites || [];
+  if (existing.includes(host)) {
+    extraAtInput.value = '';
+    return;
+  }
+  extraAtInput.value = '';
+  saveProtectionAndSync({ extraAntiTrackingSites: [...existing, host] });
+}
+
+addExtraAtBtn.addEventListener('click', handleAddExtraAntiTrackingSite);
+extraAtInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    handleAddExtraAntiTrackingSite();
+  }
 });
 
 async function handleAddAllowlist() {

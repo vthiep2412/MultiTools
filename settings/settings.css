@@ -338,6 +338,15 @@
   background: var(--bg-secondary);
 }
 
+.extra-at-box {
+  margin-top: 10px;
+}
+
+.protection-card.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .protection-card-top {
   display: flex;
   align-items: center;

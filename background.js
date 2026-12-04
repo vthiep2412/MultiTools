@@ -14,7 +14,10 @@ const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
 const FP_SHIELD_SCRIPT_ID = 'fingerprint-shield';
 const MAIN_GUARDS_SCRIPT_ID = 'main-guards';
 const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
+const EXTRA_ANTI_TRACKING_SCRIPT_ID = 'extra-anti-tracking';
+const QOL_GUARDS_SCRIPT_ID = 'qol-guards';
 const WEB_MATCHES = ['http://*/*', 'https://*/*'];
+const MENU_DEBUG_FREEZE_THIS = 'debug-freeze-this-tab';
 const MENU_FREEZE_THIS = 'freeze-this-tab';
 
 let offscreenCreating = null;
@@ -23,6 +26,7 @@ let protectionSyncQueue = Promise.resolve();
 let sessionAudioQueue = Promise.resolve();
 let badgeUpdateSeq = 0;
 const tabVolumeQueues = new Map();
+const debugFrozenTabs = new Set();
 
 function enqueueTabVolume(tabId, task) {
   const prev = tabVolumeQueues.get(tabId) || Promise.resolve();
@@ -711,11 +715,14 @@ function createContextMenu(props) {
   });
 }
 
-async function syncTabFreezeMenu(enabled) {
+async function syncTabFreezeMenu(qol) {
   await removeAllContextMenus();
   const hasTabContext = Boolean(chrome.contextMenus?.ContextType?.TAB);
-  if (!enabled) {
-    console.info('[Multitools] Tab freeze menu cleared (disabled).');
+  const enableDebugFreeze = Boolean(qol?.tabDebugFreezeMenu);
+  const enableUnload = Boolean(qol?.tabFreezeMenu);
+
+  if (!enableDebugFreeze && !enableUnload) {
+    console.info('[Multitools] Tab freeze/unload menus cleared (disabled).');
     return { ok: true, hasTabContext, error: null };
   }
 
@@ -724,14 +731,70 @@ async function syncTabFreezeMenu(enabled) {
     contexts.push('tab');
   }
 
-  const res = await createContextMenu({
-    id: MENU_FREEZE_THIS,
-    title: 'Unload This Tab',
-    contexts
-  });
+  let res = { ok: true, error: null };
+  if (enableDebugFreeze) {
+    res = await createContextMenu({
+      id: MENU_DEBUG_FREEZE_THIS,
+      title: 'Freeze This Tab',
+      contexts
+    });
+  }
 
-  console.info('[Multitools] Tab freeze menu synced:', { contexts, ...res });
+  if (enableUnload && res.ok) {
+    res = await createContextMenu({
+      id: MENU_FREEZE_THIS,
+      title: 'Unload This Tab',
+      contexts
+    });
+  }
+
+  console.info('[Multitools] Tab freeze/unload menus synced:', {
+    contexts,
+    enableDebugFreeze,
+    enableUnload,
+    ...res
+  });
   return { ...res, hasTabContext };
+}
+
+async function syncQolGuards(qol) {
+  const flagFiles = [];
+  if (qol?.blockCtrlSSave) {
+    flagFiles.push('content/qol-flags/block-ctrl-s.js');
+  }
+  if (qol?.blockMouseSideNav) {
+    flagFiles.push('content/qol-flags/block-mouse-side-nav.js');
+  }
+
+  const definition =
+    flagFiles.length > 0
+      ? {
+          matches: WEB_MATCHES,
+          js: [...flagFiles, 'content/qol-guards.js'],
+          runAt: 'document_start',
+          world: 'ISOLATED',
+          allFrames: true,
+          matchOriginAsFallback: true
+        }
+      : null;
+
+  await replaceDynamicContentScript(QOL_GUARDS_SCRIPT_ID, definition);
+
+  if (!definition) return;
+
+  const tabs = await chrome.tabs.query({ url: WEB_MATCHES });
+  for (const tab of tabs) {
+    if (typeof tab.id !== 'number' || tab.discarded) continue;
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: definition.js,
+        world: 'ISOLATED'
+      });
+    } catch {
+      // Ignore restricted or transitioning tabs.
+    }
+  }
 }
 
 function enqueueQolSync() {
@@ -739,10 +802,12 @@ function enqueueQolSync() {
     const state = await getState();
     let spotifyError = null;
     let tabMenuResult = { ok: true, error: null };
+    let qolGuardsError = null;
 
-    const [spotifyOutcome, menuOutcome] = await Promise.allSettled([
+    const [spotifyOutcome, menuOutcome, qolGuardsOutcome] = await Promise.allSettled([
       syncSpotifyUnlocker(state.qol.spotifyUnlocker),
-      syncTabFreezeMenu(state.qol.tabFreezeMenu)
+      syncTabFreezeMenu(state.qol),
+      syncQolGuards(state.qol)
     ]);
 
     if (spotifyOutcome.status === 'rejected') {
@@ -760,7 +825,12 @@ function enqueueQolSync() {
       console.error('[Multitools] Tab menu sync error:', menuOutcome.reason);
     }
 
-    return { spotifyError, tabMenuResult };
+    if (qolGuardsOutcome.status === 'rejected') {
+      qolGuardsError = qolGuardsOutcome.reason?.message || String(qolGuardsOutcome.reason);
+      console.error('[Multitools] QOL guards sync error:', qolGuardsOutcome.reason);
+    }
+
+    return { spotifyError, tabMenuResult, qolGuardsError };
   });
 
   qolSyncQueue = run.catch(() => {});
@@ -777,7 +847,7 @@ async function blobToDataUrl(blob) {
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-async function createUnloadedFaviconDataUrl(favIconUrl) {
+async function createTabStateFaviconDataUrl(favIconUrl, dotColor = '#38bdf8') {
   let bitmap = null;
 
   if (favIconUrl && (favIconUrl.startsWith('http://') || favIconUrl.startsWith('https://') || favIconUrl.startsWith('data:'))) {
@@ -809,7 +879,7 @@ async function createUnloadedFaviconDataUrl(favIconUrl) {
     ctx.fill();
   }
 
-  // Distinct unloaded indicator dot in the bottom-right corner.
+  // Distinct state indicator dot in the bottom-right corner.
   ctx.globalAlpha = 1;
   const dotX = size * 0.74;
   const dotY = size * 0.74;
@@ -821,7 +891,7 @@ async function createUnloadedFaviconDataUrl(favIconUrl) {
   ctx.fill();
 
   ctx.beginPath();
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = dotColor;
   ctx.arc(dotX, dotY, dotR, 0, Math.PI * 2);
   ctx.fill();
 
@@ -836,7 +906,7 @@ async function markTabUnloaded(tab) {
 
   const applyTask = (async () => {
     const freshTab = await chrome.tabs.get(tab.id).catch(() => tab);
-    const dataUrl = await createUnloadedFaviconDataUrl(freshTab.favIconUrl || '');
+    const dataUrl = await createTabStateFaviconDataUrl(freshTab.favIconUrl || '', '#38bdf8');
     if (!dataUrl) return;
 
     await chrome.scripting.executeScript({
@@ -870,28 +940,227 @@ async function markTabUnloaded(tab) {
   }
 }
 
+async function markTabFrozen(tab) {
+  if (!tab.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) {
+    return;
+  }
+
+  const applyTask = (async () => {
+    const freshTab = await chrome.tabs.get(tab.id).catch(() => tab);
+    const dataUrl = await createTabStateFaviconDataUrl(freshTab.favIconUrl || '', '#a855f7');
+
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (href) => {
+        if (!document.title.startsWith('❄ ')) {
+          document.title = `❄ ${document.title}`;
+          window.__mtFrozenTitleApplied = true;
+        }
+        if (!href) return;
+        const head = document.head || document.documentElement;
+        if (!head) return;
+        if (!window.__mtSavedIcons) {
+          const existing = [...document.querySelectorAll('link[rel*="icon"]')];
+          window.__mtSavedIcons = existing.map((el) => ({
+            rel: el.getAttribute('rel') || 'icon',
+            type: el.getAttribute('type') || '',
+            sizes: el.getAttribute('sizes') || '',
+            href: el.getAttribute('href') || ''
+          }));
+          for (const el of existing) {
+            el.remove();
+          }
+        }
+        for (const el of document.querySelectorAll('link[data-mt-frozen-icon]')) {
+          el.remove();
+        }
+        const iconLink = document.createElement('link');
+        iconLink.rel = 'icon';
+        iconLink.type = 'image/png';
+        iconLink.href = href;
+        iconLink.setAttribute('data-mt-frozen-icon', '1');
+        head.appendChild(iconLink);
+      },
+      args: [dataUrl]
+    });
+  })();
+
+  try {
+    await Promise.race([
+      applyTask,
+      new Promise((resolve) => setTimeout(resolve, 1200))
+    ]);
+  } catch {
+    // Freezing must still proceed even if visual indicator injection is blocked.
+  }
+}
+
+async function restoreTabAfterUnfreeze(tabId) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        if (window.__mtFrozenTitleApplied && document.title.startsWith('❄ ')) {
+          document.title = document.title.slice(2);
+        }
+        delete window.__mtFrozenTitleApplied;
+
+        const head = document.head || document.documentElement;
+        for (const el of document.querySelectorAll('link[data-mt-frozen-icon]')) {
+          el.remove();
+        }
+        if (head && Array.isArray(window.__mtSavedIcons)) {
+          const list = window.__mtSavedIcons.length > 0
+            ? window.__mtSavedIcons
+            : [{ rel: 'icon', type: '', sizes: '', href: '/favicon.ico' }];
+          for (const item of list) {
+            if (!item.href) continue;
+            const link = document.createElement('link');
+            link.rel = item.rel;
+            if (item.type) link.type = item.type;
+            if (item.sizes) link.sizes = item.sizes;
+            link.href = item.href;
+            head.appendChild(link);
+          }
+        }
+        delete window.__mtSavedIcons;
+      }
+    });
+  } catch {
+    // Ignore restricted or closed tabs.
+  }
+}
+
+async function notifyTabActionFailed(title, message) {
+  try {
+    await chrome.notifications.create(`tab-action-failed-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+      title,
+      message
+    });
+  } catch {
+    // Ignore if OS or browser notifications are unavailable.
+  }
+}
+
+async function switchAwayFromActiveTab(tab, actionLabel) {
+  if (!tab.active) return true;
+
+  const windowTabs = await chrome.tabs.query({ windowId: tab.windowId });
+  const otherTabs = windowTabs.filter((t) => t.id !== tab.id);
+  if (otherTabs.length === 0) {
+    await notifyTabActionFailed(
+      `MultiTools — Cannot ${actionLabel}`,
+      `Cannot ${actionLabel.toLowerCase()} the only open tab in this window.`
+    );
+    return false;
+  }
+
+  const preferred =
+    otherTabs.find((t) => !t.discarded && t.index > tab.index) ||
+    otherTabs.find((t) => !t.discarded) ||
+    otherTabs[0];
+
+  await chrome.tabs.update(preferred.id, { active: true });
+  return true;
+}
+
+async function unfreezeDebugTab(tabId) {
+  if (!debugFrozenTabs.has(tabId)) return;
+  debugFrozenTabs.delete(tabId);
+
+  try {
+    await chrome.debugger.sendCommand({ tabId }, 'Page.setWebLifecycleState', {
+      state: 'active'
+    });
+  } catch {
+    // Ignore if tab already closed or debugger detached.
+  }
+
+  try {
+    await chrome.debugger.detach({ tabId });
+  } catch {
+    // Ignore if already detached.
+  }
+
+  await restoreTabAfterUnfreeze(tabId);
+}
+
+async function debugFreezeSingleTab(tab) {
+  if (!tab || typeof tab.id !== 'number') return;
+
+  if (tab.discarded) {
+    const label = tab.title ? `"${tab.title}"` : 'This tab';
+    await notifyTabActionFailed('MultiTools — Cannot Freeze Tab', `${label} is already unloaded.`);
+    return;
+  }
+
+  if (debugFrozenTabs.has(tab.id)) return;
+
+  if (!(await switchAwayFromActiveTab(tab, 'Freeze Tab'))) {
+    return;
+  }
+
+  try {
+    await markTabFrozen(tab);
+    await chrome.debugger.attach({ tabId: tab.id }, '1.3');
+    debugFrozenTabs.add(tab.id);
+    await chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.enable');
+    await chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.setWebLifecycleState', {
+      state: 'frozen'
+    });
+  } catch (err) {
+    debugFrozenTabs.delete(tab.id);
+    try {
+      await chrome.debugger.detach({ tabId: tab.id });
+    } catch {
+      // Ignore cleanup errors.
+    }
+    await restoreTabAfterUnfreeze(tab.id);
+    const detail = err?.message ? ` (${err.message})` : '';
+    const label = tab.title ? `"${tab.title}"` : 'This tab';
+    await notifyTabActionFailed(
+      'MultiTools — Cannot Freeze Tab',
+      `${label} could not be frozen${detail}.`
+    );
+  }
+}
+
 async function freezeSingleTab(tab) {
   if (!tab || typeof tab.id !== 'number') return;
 
-  if (tab.active) {
-    const windowTabs = await chrome.tabs.query({ windowId: tab.windowId });
-    const otherTabs = windowTabs.filter((t) => t.id !== tab.id);
-    if (otherTabs.length === 0) return;
+  if (!(await switchAwayFromActiveTab(tab, 'Unload Tab'))) {
+    return;
+  }
 
-    const preferred =
-      otherTabs.find((t) => !t.discarded && t.index > tab.index) ||
-      otherTabs.find((t) => !t.discarded) ||
-      otherTabs[0];
-
-    await chrome.tabs.update(preferred.id, { active: true });
+  if (debugFrozenTabs.has(tab.id)) {
+    debugFrozenTabs.delete(tab.id);
+    try {
+      await chrome.debugger.detach({ tabId: tab.id });
+    } catch {
+      // Ignore if already detached.
+    }
   }
 
   if (!tab.discarded) {
     await markTabUnloaded(tab);
     try {
-      await chrome.tabs.discard(tab.id);
-    } catch {
-      // Chrome blocks discarding certain system or protected tabs.
+      const discardedTab = await chrome.tabs.discard(tab.id);
+      if (!discardedTab?.discarded) {
+        const label = tab.title ? `"${tab.title}"` : 'This tab';
+        await notifyTabActionFailed(
+          'MultiTools — Cannot Unload Tab',
+          `${label} could not be unloaded by the browser.`
+        );
+      }
+    } catch (err) {
+      const detail = err?.message ? ` (${err.message})` : '';
+      const label = tab.title ? `"${tab.title}"` : 'This tab';
+      await notifyTabActionFailed(
+        'MultiTools — Cannot Unload Tab',
+        `${label} could not be unloaded${detail}.`
+      );
     }
   }
 }
@@ -1017,9 +1286,9 @@ async function ensureFpSessionSeed() {
   return seed;
 }
 
-function buildAllowlistExcludeMatches(allowlist) {
+function buildDomainMatchPatterns(domains) {
   const patterns = new Set();
-  for (const raw of allowlist || []) {
+  for (const raw of domains || []) {
     const host = normalizeDomainEntry(raw);
     if (!host || host.includes(':') || host.includes('[')) continue;
     patterns.add(`*://${host}/*`);
@@ -1047,7 +1316,7 @@ function enqueueProtectionSync() {
     const p = state.protection;
     const fpOptions = resolveFingerprintOptions(p);
     const flagFiles = FINGERPRINT_OPTION_META.filter((m) => fpOptions[m.key]).map((m) => m.flagFile);
-    const excludeMatches = buildAllowlistExcludeMatches(p.protectionAllowlist);
+    const excludeMatches = buildDomainMatchPatterns(p.protectionAllowlist);
 
     const fpDefinition =
       flagFiles.length > 0
@@ -1108,9 +1377,29 @@ function enqueueProtectionSync() {
         }
       : null;
 
+    let extraAntiTrackingMatches = [];
+    if (p.extraAntiTracking === 'all') {
+      extraAntiTrackingMatches = WEB_MATCHES;
+    } else if (p.extraAntiTracking === 'on') {
+      extraAntiTrackingMatches = buildDomainMatchPatterns(p.extraAntiTrackingSites);
+    }
+    const extraAntiTrackingDefinition =
+      extraAntiTrackingMatches.length > 0
+        ? {
+            matches: extraAntiTrackingMatches,
+            excludeMatches,
+            js: ['content/extra-anti-tracking.js'],
+            runAt: 'document_start',
+            world: 'MAIN',
+            allFrames: true,
+            matchOriginAsFallback: true
+          }
+        : null;
+
     await replaceDynamicContentScript(FP_SHIELD_SCRIPT_ID, fpDefinition);
     await replaceDynamicContentScript(MAIN_GUARDS_SCRIPT_ID, mainGuardsDefinition);
     await replaceDynamicContentScript(PROTECTION_GUARDS_SCRIPT_ID, guardsDefinition);
+    await replaceDynamicContentScript(EXTRA_ANTI_TRACKING_SCRIPT_ID, extraAntiTrackingDefinition);
     return { ok: true };
   });
 
@@ -1146,26 +1435,48 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === MENU_FREEZE_THIS) {
+  if (info.menuItemId === MENU_DEBUG_FREEZE_THIS) {
+    debugFreezeSingleTab(tab);
+  } else if (info.menuItemId === MENU_FREEZE_THIS) {
     freezeSingleTab(tab);
   }
 });
 
-chrome.tabs.onActivated.addListener(() => {
+chrome.debugger.onDetach.addListener((source) => {
+  if (typeof source?.tabId === 'number' && debugFrozenTabs.has(source.tabId)) {
+    debugFrozenTabs.delete(source.tabId);
+    restoreTabAfterUnfreeze(source.tabId);
+  }
+});
+
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  if (typeof activeInfo?.tabId === 'number') {
+    unfreezeDebugTab(activeInfo.tabId);
+  }
   updateActionBadge();
 });
 
-chrome.windows.onFocusChanged.addListener((windowId) => {
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) {
+    if (debugFrozenTabs.size > 0) {
+      const [activeTab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+      if (typeof activeTab?.id === 'number') {
+        unfreezeDebugTab(activeTab.id);
+      }
+    }
     updateActionBadge();
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  debugFrozenTabs.delete(tabId);
   handleTabRemovedAudioCleanup(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (debugFrozenTabs.has(tabId) && (changeInfo.status === 'loading' || changeInfo.url)) {
+    unfreezeDebugTab(tabId);
+  }
   handleTabUpdatedAudioSync(tabId, changeInfo);
 });
 

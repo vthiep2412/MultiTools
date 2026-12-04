@@ -893,7 +893,13 @@
   function leaveCurrentPageSafely() {
     if (history.length > 1) {
       history.back();
-    } else {
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({ type: 'CLOSE_WARNING_TAB' }).catch(() => {
+        location.replace('about:blank');
+      });
+    } catch {
       location.replace('about:blank');
     }
   }

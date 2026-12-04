@@ -232,9 +232,8 @@
     return { value: changed ? out : value, changed, preview };
   }
 
-  const nativePostMessage = Window.prototype.postMessage;
-  if (typeof nativePostMessage === 'function') {
-    Window.prototype.postMessage = maskAsNative(function postMessage(message, targetOriginOrOptions, transfer) {
+  function wrapPostMessage(nativeFn) {
+    return maskAsNative(function postMessage(message, targetOriginOrOptions, transfer) {
       const mode = flags.postMessageMode;
       const targetOrigin =
         typeof targetOriginOrOptions === 'string'
@@ -246,7 +245,7 @@
           const result = redactTokensInValue(message);
           if (result.changed) {
             if (mode === 'silent') {
-              return nativePostMessage.call(this, result.value, targetOriginOrOptions, transfer);
+              return nativeFn.call(this, result.value, targetOriginOrOptions, transfer);
             }
             const targetWin = this;
             requestUserDecision({
@@ -254,7 +253,7 @@
               preview: result.preview
             }).then((allow) => {
               if (allow) {
-                nativePostMessage.call(targetWin, message, targetOriginOrOptions, transfer);
+                nativeFn.call(targetWin, message, targetOriginOrOptions, transfer);
               }
             });
             return;
@@ -264,8 +263,41 @@
         }
       }
 
-      return nativePostMessage.call(this, message, targetOriginOrOptions, transfer);
+      return nativeFn.call(this, message, targetOriginOrOptions, transfer);
     }, 'postMessage');
+  }
+
+  const nativeWinPostMessage = window.postMessage;
+  if (typeof nativeWinPostMessage === 'function') {
+    const wrappedWinPostMessage = wrapPostMessage(nativeWinPostMessage);
+    try {
+      window.postMessage = wrappedWinPostMessage;
+    } catch {
+      try {
+        Object.defineProperty(window, 'postMessage', {
+          value: wrappedWinPostMessage,
+          configurable: true,
+          writable: true
+        });
+      } catch {
+        // Ignore if non-configurable.
+      }
+    }
+  }
+
+  const nativeProtoPostMessage = Window.prototype.postMessage;
+  if (typeof nativeProtoPostMessage === 'function' && nativeProtoPostMessage !== nativeWinPostMessage) {
+    try {
+      Window.prototype.postMessage = wrapPostMessage(nativeProtoPostMessage);
+    } catch {
+      // Ignore if non-writable.
+    }
+  } else if (typeof nativeProtoPostMessage === 'function' && window.postMessage === nativeWinPostMessage) {
+    try {
+      Window.prototype.postMessage = wrapPostMessage(nativeProtoPostMessage);
+    } catch {
+      // Ignore if non-writable.
+    }
   }
 
   // --- #6 Reverse Tabnabbing (Client Side) ---

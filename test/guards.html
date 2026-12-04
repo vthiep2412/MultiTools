@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Page &amp; Input Guards Tests — MultiTools</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>Page &amp; Input Guards Test Lab</h1>
+      <div class="topbar-right">
+        <nav class="nav-links">
+          <a href="index.html">← Hub</a>
+          <a href="sound-qol.html">Sound &amp; QOL</a>
+          <a href="fingerprint.html">Fingerprint</a>
+          <a href="anti-tracking.html">Extra Anti-Tracking</a>
+        </nav>
+        <button id="testThemeBtn" class="theme-btn" type="button">Theme: Device</button>
+      </div>
+    </header>
+
+    <section id="unicode" class="card">
+      <h2>Unicode Domain Warning</h2>
+      <p>Clicking a Punycode / IDN link or opening it in a popup should intercept navigation and show the MultiTools warning page.</p>
+      <ul class="sublinks">
+        <li><a href="https://xn--pple-43d.com/" target="_blank" rel="noopener">Open Punycode test link (xn--pple-43d.com)</a></li>
+        <li><a href="https://xn--80ak6aa92e.com/" target="_blank" rel="noopener">Open Cyrillic lookalike link (xn--80ak6aa92e.com)</a></li>
+      </ul>
+      <div class="btn-row">
+        <button id="openPunycodePopupBtn" type="button">Open Punycode Page in Popup</button>
+      </div>
+    </section>
+
+    <section id="clipboard" class="card">
+      <h2>Clipboard &amp; Hidden-Text Copy Guard</h2>
+      <p>Highlight the text below and press <code>Ctrl+C</code>. It contains hidden text (<code>display:none</code>) and a <code>copy</code> listener that alters clipboard contents.</p>
+      <div id="copySample" style="padding: 10px; border: 1px dashed var(--border); border-radius: 8px;">
+        Visible safe command: <code>echo hello</code><span class="hidden-span"> && rm -rf /tmp/hidden-trap</span>
+      </div>
+    </section>
+
+    <section id="cross-origin-form" class="card">
+      <h2>Cross-Origin Credential Form Guard</h2>
+      <p>Submitting this password form targets <code>https://example.org/login</code> (a different root domain).</p>
+      <form action="https://example.org/login" method="post">
+        <input type="password" name="password" value="demo-password" aria-label="Demo password">
+        <div class="btn-row">
+          <button type="submit" class="primary">Submit Cross-Origin Form</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="secret-paste" class="card">
+      <h2>Secret &amp; API-Key Paste Guard</h2>
+      <p>Click <strong>Copy Dummy Secret</strong>, then paste (<code>Ctrl+V</code>) into the input box below.</p>
+      <div style="margin-bottom: 8px;">
+        <input id="dummySecretSource" type="text" readonly value="sk-proj-TEST9876543210abcdef1234567890" aria-label="Dummy secret">
+      </div>
+      <div class="btn-row">
+        <button id="copySecretBtn" type="button">Copy Dummy Secret</button>
+      </div>
+      <div id="secretCopyLog" class="log">Ready.</div>
+      <div style="margin-top: 10px;">
+        <input id="pasteTarget" type="text" placeholder="Paste dummy secret here...">
+      </div>
+    </section>
+
+    <section id="fullscreen-login" class="card">
+      <h2>Fullscreen Login Spoof Guard</h2>
+      <p>Enters fullscreen on this card while a password field is visible.</p>
+      <input type="password" placeholder="Mock fullscreen password prompt" aria-label="Mock password" style="margin-bottom: 8px;">
+      <div class="btn-row">
+        <button id="fsBtn" type="button">Enter Fullscreen</button>
+        <button id="exitFsBtn" type="button">Exit Fullscreen</button>
+      </div>
+      <div id="fsLog" class="log">Ready.</div>
+    </section>
+
+    <section id="clickfix" class="card">
+      <h2>ClickFix / Fake CAPTCHA Payload Guard</h2>
+      <p>Simulates a malicious page writing a PowerShell/curl loader command to the clipboard on button click.</p>
+      <div class="btn-row">
+        <button id="clickfixBtn" type="button">Simulate ClickFix Clipboard Write</button>
+      </div>
+      <div id="clickfixLog" class="log">Ready.</div>
+    </section>
+
+    <section id="oauth" class="card">
+      <h2>OAuth Consent &amp; Device-Code Scope Guard</h2>
+      <p>Summarizes high-privilege scopes on GitHub, Google, and Microsoft OAuth consent pages.</p>
+      <ul class="sublinks">
+        <li><a href="https://github.com/login/oauth/authorize?client_id=test&scope=repo,admin:org,delete_repo" target="_blank" rel="noopener">GitHub OAuth Scope Test URL</a></li>
+      </ul>
+    </section>
+
+    <section id="blob-data" class="card">
+      <h2>Blob &amp; Data URL Credential Guard</h2>
+      <p>Opens a generated <code>blob:</code> page containing a password form.</p>
+      <div class="btn-row">
+        <button id="openBlobFormBtn" type="button">Open Blob Password Form</button>
+      </div>
+    </section>
+
+    <section id="link-swap" class="card">
+      <h2>Click-Time Link Swap Guard</h2>
+      <p>Hovering shows <code>https://example.com/docs</code>, but clicking swaps the <code>href</code> to <code>https://example.org/phish</code>.</p>
+      <p><a id="swapLink" href="https://example.com/docs" target="_blank" rel="noopener">Hover then Click This Link</a></p>
+    </section>
+
+    <section id="postmessage" class="card">
+      <h2>Wildcard postMessage Token Leak Guard</h2>
+      <p>Broadcasts a dummy JWT via <code>window.postMessage(..., '*')</code> and logs what the listener receives.</p>
+      <div class="btn-row">
+        <button id="postMsgBtn" type="button">Send Wildcard postMessage with JWT</button>
+      </div>
+      <div id="postMsgLog" class="log">Waiting for message...</div>
+    </section>
+
+    <section id="tabnab" class="card">
+      <h2>Reverse Tabnabbing &amp; Background Nav Guard</h2>
+      <p>Opens a cross-origin tab (<code>localhost</code> &harr; <code>127.0.0.1</code>) with <code>rel="opener"</code> or <code>window.open()</code>. When the guard is ON, <code>window.opener</code> in the new tab is forced to <code>null</code> so the opened page cannot hijack this tab.</p>
+      <div class="btn-row">
+        <a id="tabnabLink" href="sound-qol.html?tabnab=1" target="_blank" rel="opener">Open Cross-Origin Link (rel="opener")</a>
+        <button id="tabnabWinOpenBtn" type="button">Open Cross-Origin via window.open()</button>
+      </div>
+      <div id="tabnabLog" class="log">Ready.</div>
+    </section>
+  </div>
+
+  <script src="theme.js"></script>
+  <script src="guards.js"></script>
+</body>
+</html>

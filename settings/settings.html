@@ -69,14 +69,48 @@
             </span>
           </label>
 
+          <label class="qol-card" for="tabDebugFreezeToggle">
+            <div class="qol-info">
+              <div class="qol-title">Tab Freeze</div>
+              <div class="qol-desc">Enable Freeze This Tab in the browser tab right-click menu to pause background scripts and save CPU without reloading (does not reduce RAM usage).</div>
+              <div id="tabDebugFreezeNotice" class="qol-notice" hidden></div>
+            </div>
+            <span class="switch">
+              <input id="tabDebugFreezeToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
           <label class="qol-card" for="tabFreezeToggle">
             <div class="qol-info">
-              <div class="qol-title">Tab Freeze / Unload</div>
-              <div class="qol-desc">Enable Freeze / Unload in the browser tab right-click menu to release memory on unused tabs.</div>
+              <div class="qol-title">Tab Unload</div>
+              <div class="qol-desc">Enable Unload This Tab in the browser tab right-click menu to release memory on unused tabs.</div>
               <div id="tabFreezeNotice" class="qol-notice" hidden></div>
             </div>
             <span class="switch">
               <input id="tabFreezeToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <label class="qol-card" for="blockCtrlSSaveToggle">
+            <div class="qol-info">
+              <div class="qol-title">Block Ctrl+S Save Dialog</div>
+              <div class="qol-desc">Prevent Ctrl+S / Cmd+S from opening the browser "Save Page As" dialog across all sites and frames, while letting web apps keep their own Ctrl+S shortcuts.</div>
+            </div>
+            <span class="switch">
+              <input id="blockCtrlSSaveToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <label class="qol-card" for="blockMouseSideNavToggle">
+            <div class="qol-info">
+              <div class="qol-title">Disable Mouse Side-Button Navigation</div>
+              <div class="qol-desc">Block browser Back and Forward navigation triggered by mouse side buttons on web pages so you can use side buttons freely without accidental page changes.</div>
+            </div>
+            <span class="switch">
+              <input id="blockMouseSideNavToggle" type="checkbox">
               <span class="slider"></span>
             </span>
           </label>
@@ -249,6 +283,37 @@
                 <span class="slider"></span>
               </span>
             </label>
+          </div>
+        </div>
+
+        <div class="protection-section">
+          <div class="section-title-row">
+            <h2>Extra Anti-Tracking</h2>
+            <span id="extraAntiTrackingCount" class="count-pill">0</span>
+          </div>
+
+          <div class="protection-card">
+            <div class="protection-card-top">
+              <div>
+                <div class="qol-title">Extra Anti-Tracking &amp; Anti-Detection</div>
+                <div class="qol-desc">Blocks mouse tracking, tab visibility checks, devtools traps, and fullscreen hooks. Runs only on added sites to avoid extra overhead.</div>
+              </div>
+              <div id="extraAntiTrackingGroup" class="segmented-group" role="radiogroup" aria-label="Extra Anti-Tracking">
+                <button type="button" class="seg-btn" data-extra-at="off">Off</button>
+                <button type="button" class="seg-btn" data-extra-at="on">On</button>
+                <button type="button" class="seg-btn" data-extra-at="all">All</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="extraAntiTrackingBox" class="protection-card extra-at-box" hidden>
+            <div class="qol-desc">Sites listed here run Extra Anti-Tracking at page load. Open tabs should be reloaded after changes.</div>
+            <div class="allowlist-input-row">
+              <input id="extraAntiTrackingInput" class="text-input" type="text" placeholder="example.com" aria-label="Domain for extra anti-tracking">
+              <button id="addExtraAntiTrackingBtn" type="button" class="row-btn primary">Add Site</button>
+            </div>
+            <div id="extraAntiTrackingNotice" class="qol-notice" hidden></div>
+            <div id="extraAntiTrackingChips" class="chip-list"></div>
           </div>
         </div>
 

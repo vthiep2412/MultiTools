@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MultiTools Test Hub</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>MultiTools Feature Test Hub</h1>
+      <div class="topbar-right">
+        <nav class="nav-links">
+          <a href="sound-qol.html">Sound &amp; QOL</a>
+          <a href="fingerprint.html">Fingerprint</a>
+          <a href="guards.html">Page Guards</a>
+          <a href="anti-tracking.html">Extra Anti-Tracking</a>
+        </nav>
+        <button id="testThemeBtn" class="theme-btn" type="button">Theme: Device</button>
+      </div>
+    </header>
+
+    <div id="protocolNotice" class="notice" hidden>
+      You opened this page via <code>file://</code>. Content scripts only inject on <code>http://</code> and <code>https://</code>.
+      Serve the repo over localhost (e.g. <code>rtk bun x serve .</code> or <code>python -m http.server 8080</code>) and open <code>http://localhost:8080/test/index.html</code>.
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <h2><a href="sound-qol.html">1. Sound Control &amp; QOL</a></h2>
+        <p>Audio volume boost/mute, tab freeze/unload, and keyboard/mouse QOL guards.</p>
+        <ul class="sublinks">
+          <li><a href="sound-qol.html#sound-control">Sound Control (0%–200%, Mute, Solo)</a></li>
+          <li><a href="sound-qol.html#tab-freeze">Tab Freeze / Unload &amp; Failure Notification</a></li>
+          <li><a href="sound-qol.html#ctrl-s">Block Ctrl+S / Save Page</a></li>
+          <li><a href="sound-qol.html#mouse-nav">Block Mouse Side Navigation</a></li>
+          <li><a href="sound-qol.html#spotify">Spotify Unlocker</a></li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2><a href="fingerprint.html">2. Fingerprint Blending</a></h2>
+        <p>Live readout of every fingerprint surface protected by Standard, Strict, and Custom modes.</p>
+        <ul class="sublinks">
+          <li><a href="fingerprint.html#navigator">Navigator &amp; Battery</a></li>
+          <li><a href="fingerprint.html#media">Media Devices Stub</a></li>
+          <li><a href="fingerprint.html#webrtc">WebRTC Local ICE Candidates</a></li>
+          <li><a href="fingerprint.html#screen">Screen Depth &amp; Resolution</a></li>
+          <li><a href="fingerprint.html#webgl">WebGL Vendor &amp; Renderer</a></li>
+          <li><a href="fingerprint.html#canvas-audio">Canvas &amp; Audio Farbling</a></li>
+          <li><a href="fingerprint.html#fonts">Local Font Probing</a></li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2><a href="guards.html">3. Page &amp; Input Guards</a></h2>
+        <p>Interactive triggers for every security and anti-phishing guard.</p>
+        <ul class="sublinks">
+          <li><a href="guards.html#unicode">Unicode Domain Warning</a></li>
+          <li><a href="guards.html#clipboard">Clipboard &amp; Hidden-Text Copy Guard</a></li>
+          <li><a href="guards.html#cross-origin-form">Cross-Origin Credential Form Guard</a></li>
+          <li><a href="guards.html#secret-paste">Secret &amp; API-Key Paste Guard</a></li>
+          <li><a href="guards.html#fullscreen-login">Fullscreen Login Spoof Guard</a></li>
+          <li><a href="guards.html#clickfix">ClickFix / Fake CAPTCHA Payload Guard</a></li>
+          <li><a href="guards.html#oauth">OAuth Consent &amp; Device-Code Scope Guard</a></li>
+          <li><a href="guards.html#blob-data">Blob &amp; Data URL Credential Guard</a></li>
+          <li><a href="guards.html#link-swap">Click-Time Link Swap Guard</a></li>
+          <li><a href="guards.html#postmessage">Wildcard postMessage Token Leak Guard</a></li>
+          <li><a href="guards.html#tabnab">Reverse Tabnabbing &amp; Background Nav Guard</a></li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2><a href="anti-tracking.html">4. Extra Anti-Tracking</a></h2>
+        <p>Test <code>Off</code> / <code>On</code> (specific sites) / <code>All</code> and Trusted Sites bypass.</p>
+        <ul class="sublinks">
+          <li><a href="anti-tracking.html#visibility">Tab Visibility &amp; Focus Spoofing</a></li>
+          <li><a href="anti-tracking.html#fullscreen">Fullscreen Property Spoofing</a></li>
+          <li><a href="anti-tracking.html#bounds">Devtools Window Bounds Match</a></li>
+          <li><a href="anti-tracking.html#events">Blocked Telemetry Events &amp; Inline Handlers</a></li>
+          <li><a href="anti-tracking.html#debugger">Debugger Interval Loop Neutralizer</a></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+
+  <script src="theme.js"></script>
+  <script>
+    if (location.protocol === 'file:') {
+      document.getElementById('protocolNotice').hidden = false;
+    }
+  </script>
+</body>
+</html>

@@ -16,7 +16,9 @@
     "offscreen",
     "scripting",
     "contextMenus",
-    "webNavigation"
+    "webNavigation",
+    "notifications",
+    "debugger"
   ],
   "host_permissions": [
     "*://*/*"

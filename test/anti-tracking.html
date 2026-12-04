@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Extra Anti-Tracking Tests — MultiTools</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <h1>Extra Anti-Tracking Test Lab</h1>
+      <div class="topbar-right">
+        <nav class="nav-links">
+          <a href="index.html">← Hub</a>
+          <a href="sound-qol.html">Sound &amp; QOL</a>
+          <a href="fingerprint.html">Fingerprint</a>
+          <a href="guards.html">Page Guards</a>
+        </nav>
+        <button id="testThemeBtn" class="theme-btn" type="button">Theme: Device</button>
+      </div>
+    </header>
+
+    <section id="visibility" class="card">
+      <h2>Tab Visibility &amp; Focus Spoofing</h2>
+      <p>When Extra Anti-Tracking is active for this site, <code>hidden</code> stays <code>false</code> and <code>visibilityState</code> stays <code>"visible"</code> even when switching tabs.</p>
+      <pre id="visOut">Pending...</pre>
+    </section>
+
+    <section id="fullscreen" class="card">
+      <h2>Fullscreen Property Spoofing</h2>
+      <p>Checks whether <code>fullscreenElement</code>, <code>webkitFullscreenElement</code>, and <code>mozFullScreenElement</code> return <code>&lt;html&gt;</code>.</p>
+      <pre id="fsOut">Pending...</pre>
+    </section>
+
+    <section id="bounds" class="card">
+      <h2>Devtools Window Bounds Match</h2>
+      <p>Checks whether <code>outerWidth === innerWidth</code> and <code>outerHeight === innerHeight</code> (even with DevTools docked).</p>
+      <pre id="boundsOut">Pending...</pre>
+    </section>
+
+    <section id="events" class="card">
+      <h2>Blocked Telemetry Events &amp; Inline Handlers</h2>
+      <p>Move your mouse inside this box, switch tabs, or click outside. With Extra Anti-Tracking active, these counters should stay at <code>0</code> and <code>window.onmousemove</code> should remain <code>null</code>.</p>
+      <div id="mouseZone" style="padding: 16px; border: 1px dashed var(--border); border-radius: 8px; margin-bottom: 10px;">
+        Move mouse / pointer over this area
+      </div>
+      <pre id="eventsOut">Pending...</pre>
+    </section>
+
+    <section id="debugger" class="card">
+      <h2>Debugger Interval Loop Neutralizer</h2>
+      <p>Calls <code>setInterval(() =&gt; { /* debugger */ }, 200)</code> and checks if the return ID is <code>-1</code> (blocked).</p>
+      <div class="btn-row">
+        <button id="testDebuggerBtn" type="button">Test Debugger Interval</button>
+      </div>
+      <pre id="debuggerOut">Pending...</pre>
+    </section>
+  </div>
+
+  <script src="theme.js"></script>
+  <script src="anti-tracking.js"></script>
+</body>
+</html>

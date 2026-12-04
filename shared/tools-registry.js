@@ -211,7 +211,10 @@ export const DEFAULT_STATE = {
   availableTools: TOOLS.map((tool) => tool.id),
   qol: {
     spotifyUnlocker: false,
-    tabFreezeMenu: false
+    tabDebugFreezeMenu: false,
+    tabFreezeMenu: false,
+    blockCtrlSSave: false,
+    blockMouseSideNav: false
   },
   protection: {
     unicodeDomainWarning: true,
@@ -227,6 +230,8 @@ export const DEFAULT_STATE = {
     linkSwapGuard: false,
     postMessageGuardMode: 'off',
     reverseTabnabGuard: true,
+    extraAntiTracking: 'off',
+    extraAntiTrackingSites: [],
     protectionAllowlist: [],
     allowedFormTargets: []
   },
@@ -293,7 +298,10 @@ export function normalizeState(raw = {}) {
     availableTools,
     qol: {
       spotifyUnlocker: Boolean(rawQol.spotifyUnlocker),
-      tabFreezeMenu: Boolean(rawQol.tabFreezeMenu)
+      tabDebugFreezeMenu: Boolean(rawQol.tabDebugFreezeMenu),
+      tabFreezeMenu: Boolean(rawQol.tabFreezeMenu),
+      blockCtrlSSave: Boolean(rawQol.blockCtrlSSave),
+      blockMouseSideNav: Boolean(rawQol.blockMouseSideNav)
     },
     protection: {
       unicodeDomainWarning:
@@ -331,6 +339,15 @@ export function normalizeState(raw = {}) {
         rawProtection.reverseTabnabGuard === undefined
           ? true
           : Boolean(rawProtection.reverseTabnabGuard),
+      extraAntiTracking:
+        rawProtection.extraAntiTracking === 'on' ||
+        rawProtection.extraAntiTracking === 'all' ||
+        rawProtection.extraAntiTracking === 'off'
+          ? rawProtection.extraAntiTracking
+          : rawProtection.extraAntiTracking === true
+            ? 'on'
+            : 'off',
+      extraAntiTrackingSites: normalizeDomainList(rawProtection.extraAntiTrackingSites),
       protectionAllowlist: normalizeDomainList(rawProtection.protectionAllowlist),
       allowedFormTargets: normalizeFormTargets(rawProtection.allowedFormTargets)
     },
