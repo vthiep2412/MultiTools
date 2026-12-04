@@ -10,6 +10,12 @@ export const TOOLS = [
     hiddenInPopup: false
   },
   {
+    id: 'bing-automate',
+    name: 'Bing Automate',
+    description: 'Run automated Bing searches and Rewards daily activities.',
+    hiddenInPopup: false
+  },
+  {
     id: 'dummy-1',
     name: 'Dummy Tool 1',
     description: 'This tool will not be shown in the popup.',
@@ -216,6 +222,20 @@ export const DEFAULT_STATE = {
     blockCtrlSSave: false,
     blockMouseSideNav: false
   },
+  automation: {
+    bing: {
+      enabled: false,
+      scheduleEnabled: false,
+      scheduleTime: '09:00',
+      maxSearches: 32,
+      timeoutMin: 12,
+      timeoutMax: 25,
+      openRandomLink: true,
+      autoBingEarnPage: true,
+      autoCloseWhenDone: true,
+      openPointBreakdown: false
+    }
+  },
   protection: {
     unicodeDomainWarning: true,
     fingerprintMode: 'standard',
@@ -273,9 +293,30 @@ export function normalizeState(raw = {}) {
   }
 
   const rawQol = raw.qol && typeof raw.qol === 'object' ? raw.qol : {};
+  const rawAutomation =
+    raw.automation && typeof raw.automation === 'object' ? raw.automation : {};
+  const rawBing =
+    rawAutomation.bing && typeof rawAutomation.bing === 'object' ? rawAutomation.bing : {};
   const rawProtection =
     raw.protection && typeof raw.protection === 'object' ? raw.protection : {};
   const theme = raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark';
+
+  const clampInt = (val, min, max, fallback) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  };
+  const maxSearches = clampInt(rawBing.maxSearches, 3, 50, 32);
+  let timeoutMin = clampInt(rawBing.timeoutMin, 1, 60, 12);
+  let timeoutMax = clampInt(rawBing.timeoutMax, 1, 60, 25);
+  if (timeoutMin > timeoutMax) {
+    [timeoutMin, timeoutMax] = [timeoutMax, timeoutMin];
+  }
+  const scheduleTime =
+    typeof rawBing.scheduleTime === 'string' &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(rawBing.scheduleTime)
+      ? rawBing.scheduleTime
+      : '09:00';
 
   const fingerprintMode = FINGERPRINT_MODES.includes(rawProtection.fingerprintMode)
     ? rawProtection.fingerprintMode
@@ -302,6 +343,23 @@ export function normalizeState(raw = {}) {
       tabFreezeMenu: Boolean(rawQol.tabFreezeMenu),
       blockCtrlSSave: Boolean(rawQol.blockCtrlSSave),
       blockMouseSideNav: Boolean(rawQol.blockMouseSideNav)
+    },
+    automation: {
+      bing: {
+        enabled: Boolean(rawBing.enabled),
+        scheduleEnabled: Boolean(rawBing.scheduleEnabled),
+        scheduleTime,
+        maxSearches,
+        timeoutMin,
+        timeoutMax,
+        openRandomLink:
+          rawBing.openRandomLink === undefined ? true : Boolean(rawBing.openRandomLink),
+        autoBingEarnPage:
+          rawBing.autoBingEarnPage === undefined ? true : Boolean(rawBing.autoBingEarnPage),
+        autoCloseWhenDone:
+          rawBing.autoCloseWhenDone === undefined ? true : Boolean(rawBing.autoCloseWhenDone),
+        openPointBreakdown: Boolean(rawBing.openPointBreakdown)
+      }
     },
     protection: {
       unicodeDomainWarning:
@@ -360,6 +418,7 @@ export async function getState() {
     'enabledTools',
     'availableTools',
     'qol',
+    'automation',
     'protection',
     'theme'
   ]);
@@ -368,6 +427,19 @@ export async function getState() {
 
 export async function saveState(partial) {
   const current = await getState();
+  const nextAutomation = partial.automation
+    ? {
+        ...current.automation,
+        ...partial.automation,
+        bing: partial.automation.bing
+          ? {
+              ...current.automation.bing,
+              ...partial.automation.bing
+            }
+          : current.automation.bing
+      }
+    : current.automation;
+
   const nextProtection = partial.protection
     ? {
         ...current.protection,
@@ -385,6 +457,7 @@ export async function saveState(partial) {
     ...current,
     ...partial,
     qol: partial.qol ? { ...current.qol, ...partial.qol } : current.qol,
+    automation: nextAutomation,
     protection: nextProtection
   });
   await chrome.storage.local.set(merged);

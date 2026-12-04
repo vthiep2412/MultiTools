@@ -21,6 +21,7 @@ const SPEAKER_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none"
 const MUTED_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
 
 let soundCleanup = null;
+let bingCleanup = null;
 
 function renderThemeButton(theme) {
   setThemeToggleContent(themeToggleBtn, theme, false);
@@ -871,16 +872,105 @@ async function createSoundControlCard() {
   return { card, cleanup };
 }
 
+async function createBingAutomateCard() {
+  const card = document.createElement('section');
+  card.className = 'tool-card';
+
+  const header = document.createElement('div');
+  header.className = 'tool-header';
+
+  const title = document.createElement('span');
+  title.className = 'tool-title';
+  title.textContent = 'Bing Automate';
+
+  const statusPill = document.createElement('span');
+  statusPill.className = 'automation-status-pill';
+  statusPill.textContent = 'Idle';
+
+  header.append(title, statusPill);
+
+  const actions = document.createElement('div');
+  actions.className = 'automation-actions';
+
+  const runBtn = document.createElement('button');
+  runBtn.type = 'button';
+  runBtn.className = 'quick-btn active automation-btn';
+  runBtn.textContent = 'Run Automation';
+
+  const stopBtn = document.createElement('button');
+  stopBtn.type = 'button';
+  stopBtn.className = 'quick-btn danger-active automation-btn';
+  stopBtn.textContent = 'Stop Automation';
+
+  const syncRuntimeUi = async () => {
+    const data = await chrome.storage.local.get('bingAutomationRuntime');
+    const rt = data.bingAutomationRuntime || {};
+    const running = Boolean(rt.running);
+    const remaining = Array.isArray(rt.searches) ? rt.searches.length : 0;
+
+    statusPill.classList.toggle('running', running);
+    statusPill.textContent = running
+      ? remaining > 0
+        ? `Running · ${remaining} left`
+        : 'Running'
+      : 'Idle';
+    runBtn.disabled = running;
+    stopBtn.disabled = !running;
+  };
+
+  runBtn.addEventListener('click', async () => {
+    runBtn.disabled = true;
+    try {
+      await chrome.runtime.sendMessage({ type: 'RUN_BING_AUTOMATION' });
+    } finally {
+      await syncRuntimeUi();
+    }
+  });
+
+  stopBtn.addEventListener('click', async () => {
+    stopBtn.disabled = true;
+    try {
+      await chrome.runtime.sendMessage({ type: 'STOP_BING_AUTOMATION' });
+    } finally {
+      await syncRuntimeUi();
+    }
+  });
+
+  const onStorageChanged = (changes, areaName) => {
+    if (areaName === 'local' && changes.bingAutomationRuntime) {
+      syncRuntimeUi();
+    }
+  };
+  chrome.storage.onChanged.addListener(onStorageChanged);
+
+  actions.append(runBtn, stopBtn);
+  card.append(header, actions);
+  await syncRuntimeUi();
+
+  return {
+    card,
+    cleanup: () => chrome.storage.onChanged.removeListener(onStorageChanged)
+  };
+}
+
 async function renderPopupTools() {
   if (soundCleanup) {
     soundCleanup();
     soundCleanup = null;
   }
+  if (bingCleanup) {
+    bingCleanup();
+    bingCleanup = null;
+  }
 
   const state = await getState();
   const visibleToolIds = state.enabledTools.filter((id) => {
     const tool = TOOL_BY_ID[id];
-    return tool && !tool.hiddenInPopup;
+    if (!tool || tool.hiddenInPopup) return false;
+    if (id === 'bing-automate') {
+      return Boolean(state.automation?.bing?.enabled);
+    }
+    return true;
   });
 
   toolsContainer.replaceChildren();
@@ -898,6 +988,10 @@ async function renderPopupTools() {
     if (toolId === 'sound-control') {
       const { card, cleanup } = await createSoundControlCard();
       soundCleanup = cleanup;
+      toolsContainer.appendChild(card);
+    } else if (toolId === 'bing-automate') {
+      const { card, cleanup } = await createBingAutomateCard();
+      bingCleanup = cleanup;
       toolsContainer.appendChild(card);
     }
   }
@@ -1025,7 +1119,7 @@ initThemeController(themeToggleBtn, renderThemeButton);
 renderPopupTools();
 renderSiteProtectionBar();
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === 'local' && changes.enabledTools) {
+  if (areaName === 'local' && (changes.enabledTools || changes.automation)) {
     renderPopupTools();
   }
   if (areaName === 'local' && changes.protection) {

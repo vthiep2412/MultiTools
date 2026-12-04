@@ -16,6 +16,9 @@ const MAIN_GUARDS_SCRIPT_ID = 'main-guards';
 const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
 const EXTRA_ANTI_TRACKING_SCRIPT_ID = 'extra-anti-tracking';
 const QOL_GUARDS_SCRIPT_ID = 'qol-guards';
+const BING_AUTOMATE_SCRIPT_ID = 'bing-automate';
+const BING_AUTOMATE_ALARM = 'bing-automate-daily';
+const BING_AUTOMATE_MATCHES = ['https://www.bing.com/*', 'https://rewards.bing.com/*'];
 const WEB_MATCHES = ['http://*/*', 'https://*/*'];
 const MENU_DEBUG_FREEZE_THIS = 'debug-freeze-this-tab';
 const MENU_FREEZE_THIS = 'freeze-this-tab';
@@ -23,6 +26,7 @@ const MENU_FREEZE_THIS = 'freeze-this-tab';
 let offscreenCreating = null;
 let qolSyncQueue = Promise.resolve();
 let protectionSyncQueue = Promise.resolve();
+let bingSyncQueue = Promise.resolve();
 let sessionAudioQueue = Promise.resolve();
 let badgeUpdateSeq = 0;
 const tabVolumeQueues = new Map();
@@ -1410,15 +1414,111 @@ function enqueueProtectionSync() {
   return protectionSyncQueue;
 }
 
+function getNextAlarmTimestamp(scheduleTime) {
+  const [hh, mm] = String(scheduleTime || '09:00').split(':').map(Number);
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0, 0);
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.getTime();
+}
+
+function enqueueBingAutomationSync() {
+  const run = bingSyncQueue.then(async () => {
+    const state = await getState();
+    const bing = state.automation?.bing;
+    const enabled = Boolean(bing?.enabled);
+
+    const definition = enabled
+      ? {
+          matches: BING_AUTOMATE_MATCHES,
+          js: ['content/bing-automate.js'],
+          runAt: 'document_idle',
+          allFrames: false
+        }
+      : null;
+
+    await replaceDynamicContentScript(BING_AUTOMATE_SCRIPT_ID, definition);
+    await chrome.alarms.clear(BING_AUTOMATE_ALARM);
+
+    if (enabled && bing?.scheduleEnabled) {
+      await chrome.alarms.create(BING_AUTOMATE_ALARM, {
+        when: getNextAlarmTimestamp(bing.scheduleTime),
+        periodInMinutes: 1440
+      });
+    }
+
+    if (!enabled) {
+      await chrome.storage.local.set({
+        bingAutomationRuntime: { running: false, searches: [], tabsToClose: [] }
+      });
+    }
+
+    return { ok: true };
+  });
+
+  bingSyncQueue = run.catch((err) => {
+    console.error('[Multitools] Bing automation sync error:', err);
+    return { ok: false, error: err?.message || String(err) };
+  });
+  return bingSyncQueue;
+}
+
+async function runBingAutomation() {
+  const state = await getState();
+  if (!state.automation?.bing?.enabled) {
+    return { ok: false, error: 'Bing Automate is disabled.' };
+  }
+  await enqueueBingAutomationSync();
+  await chrome.storage.local.set({
+    bingAutomationRuntime: {
+      running: true,
+      searches: [],
+      tabsToClose: [],
+      startedAt: Date.now()
+    }
+  });
+  const seedQueries = ['latest world news', 'technology updates', 'science discoveries'];
+  const seed = seedQueries[Math.floor(Math.random() * seedQueries.length)];
+  const tab = await chrome.tabs.create({
+    url: `https://www.bing.com/search?q=${encodeURIComponent(seed)}&form=STARTSCRIPT`,
+    active: true
+  });
+  return { ok: true, tabId: tab.id };
+}
+
+async function stopBingAutomation() {
+  await chrome.storage.local.set({
+    bingAutomationRuntime: {
+      running: false,
+      searches: [],
+      tabsToClose: []
+    }
+  });
+  return { ok: true };
+}
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name !== BING_AUTOMATE_ALARM) return;
+  const state = await getState();
+  if (state.automation?.bing?.enabled && state.automation?.bing?.scheduleEnabled) {
+    await runBingAutomation();
+  }
+});
+
 chrome.runtime.onInstalled.addListener(() => {
   enqueueQolSync();
   enqueueProtectionSync();
+  enqueueBingAutomationSync();
   updateActionBadge();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   enqueueQolSync();
   enqueueProtectionSync();
+  enqueueBingAutomationSync();
   updateActionBadge();
 });
 
@@ -1428,6 +1528,9 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
   if (areaName === 'local' && changes.protection) {
     enqueueProtectionSync();
+  }
+  if (areaName === 'local' && changes.automation) {
+    enqueueBingAutomationSync();
   }
   if (areaName === 'local' && changes.enabledTools) {
     updateActionBadge();
@@ -1616,6 +1719,46 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const tabId = sender.tab?.id;
         if (typeof tabId === 'number') {
           await chrome.tabs.remove(tabId);
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (message.type === 'SYNC_BING_AUTOMATION') {
+        const res = await enqueueBingAutomationSync();
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'RUN_BING_AUTOMATION') {
+        const res = await runBingAutomation();
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'STOP_BING_AUTOMATION') {
+        const res = await stopBingAutomation();
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'OPEN_AUTOMATION_TAB') {
+        if (!isValidHttpUrl(message.url)) {
+          sendResponse({ ok: false, error: 'Invalid automation URL.' });
+          return;
+        }
+        const tab = await chrome.tabs.create({
+          url: message.url,
+          active: Boolean(message.active)
+        });
+        sendResponse({ ok: true, tabId: tab.id });
+        return;
+      }
+
+      if (message.type === 'CLOSE_AUTOMATION_TAB') {
+        const tabId = sender.tab?.id;
+        if (typeof tabId === 'number') {
+          await chrome.tabs.remove(tabId).catch(() => {});
         }
         sendResponse({ ok: true });
         return;

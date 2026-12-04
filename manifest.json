@@ -18,7 +18,8 @@
     "contextMenus",
     "webNavigation",
     "notifications",
-    "debugger"
+    "debugger",
+    "alarms"
   ],
   "host_permissions": [
     "*://*/*"

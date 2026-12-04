@@ -14,6 +14,7 @@ const navButtons = Array.from(document.querySelectorAll('.nav-item'));
 const tabPanels = {
   arrange: document.getElementById('tab-arrange'),
   qol: document.getElementById('tab-qol'),
+  automation: document.getElementById('tab-automation'),
   protection: document.getElementById('tab-protection')
 };
 
@@ -65,6 +66,22 @@ const allowlistChipsEl = document.getElementById('allowlistChips');
 const formTargetsRow = document.getElementById('formTargetsRow');
 const formTargetsCountEl = document.getElementById('formTargetsCount');
 const clearFormTargetsBtn = document.getElementById('clearFormTargetsBtn');
+
+const bingAutoEnabledToggle = document.getElementById('bingAutoEnabledToggle');
+const bingAutoSettingsGroup = document.getElementById('bingAutoSettingsGroup');
+const bingAutoScheduleToggle = document.getElementById('bingAutoScheduleToggle');
+const bingAutoScheduleBox = document.getElementById('bingAutoScheduleBox');
+const bingAutoScheduleTime = document.getElementById('bingAutoScheduleTime');
+const bingMaxSearchesSlider = document.getElementById('bingMaxSearchesSlider');
+const bingMaxSearchesValue = document.getElementById('bingMaxSearchesValue');
+const bingTimeoutMinSlider = document.getElementById('bingTimeoutMinSlider');
+const bingTimeoutMaxSlider = document.getElementById('bingTimeoutMaxSlider');
+const bingTimeoutRangeValue = document.getElementById('bingTimeoutRangeValue');
+const bingTimeoutRangeFill = document.getElementById('bingTimeoutRangeFill');
+const bingOpenRandomLinkToggle = document.getElementById('bingOpenRandomLinkToggle');
+const bingAutoEarnPageToggle = document.getElementById('bingAutoEarnPageToggle');
+const bingAutoCloseToggle = document.getElementById('bingAutoCloseToggle');
+const bingOpenPointBreakdownToggle = document.getElementById('bingOpenPointBreakdownToggle');
 
 let currentState = null;
 let draggedToolId = null;
@@ -258,20 +275,30 @@ function renderZone(zoneEl, toolIds, zoneName, emptyMessage) {
   });
 }
 
+function isToolVisibleInArrange(toolId) {
+  if (toolId === 'bing-automate') {
+    return Boolean(currentState?.automation?.bing?.enabled);
+  }
+  return true;
+}
+
 function renderArrangeLists() {
   if (!currentState) return;
-  enabledCountEl.textContent = String(currentState.enabledTools.length);
-  availableCountEl.textContent = String(currentState.availableTools.length);
+  const visibleEnabled = currentState.enabledTools.filter(isToolVisibleInArrange);
+  const visibleAvailable = currentState.availableTools.filter(isToolVisibleInArrange);
+
+  enabledCountEl.textContent = String(visibleEnabled.length);
+  availableCountEl.textContent = String(visibleAvailable.length);
 
   renderZone(
     enabledListEl,
-    currentState.enabledTools,
+    visibleEnabled,
     'enabled',
     'Drag tools here or click Add below to show them in the popup.'
   );
   renderZone(
     availableListEl,
-    currentState.availableTools,
+    visibleAvailable,
     'available',
     'All tools are currently enabled.'
   );
@@ -750,18 +777,143 @@ initThemeController(themeToggleBtn, (theme) => {
   setThemeToggleContent(themeToggleBtn, theme, true);
 });
 
+async function saveBingAutomation(patch) {
+  currentState = await saveState({
+    automation: { bing: patch }
+  });
+  renderAutomationSettings();
+  renderArrangeLists();
+  try {
+    await chrome.runtime.sendMessage({ type: 'SYNC_BING_AUTOMATION' });
+  } catch {
+    // Background worker will sync on next startup if inactive.
+  }
+}
+
+function updateDualRangeVisual(minVal, maxVal) {
+  const minPct = ((minVal - 1) / 59) * 100;
+  const maxPct = ((maxVal - 1) / 59) * 100;
+  bingTimeoutRangeFill.style.left = `${minPct}%`;
+  bingTimeoutRangeFill.style.width = `${Math.max(0, maxPct - minPct)}%`;
+  bingTimeoutRangeValue.textContent = `${minVal}–${maxVal}s`;
+}
+
+function renderAutomationSettings() {
+  if (!currentState) return;
+  const bing = currentState.automation?.bing || {};
+  const enabled = Boolean(bing.enabled);
+
+  bingAutoEnabledToggle.checked = enabled;
+  bingAutoSettingsGroup.classList.toggle('disabled', !enabled);
+  const controls = bingAutoSettingsGroup.querySelectorAll('input');
+  for (const input of controls) {
+    input.disabled = !enabled;
+  }
+
+  bingAutoScheduleToggle.checked = Boolean(bing.scheduleEnabled);
+  bingAutoScheduleBox.hidden = !bing.scheduleEnabled;
+  bingAutoScheduleTime.value = bing.scheduleTime || '09:00';
+
+  const maxSearches = Number(bing.maxSearches ?? 32);
+  bingMaxSearchesSlider.value = String(maxSearches);
+  bingMaxSearchesValue.textContent = String(maxSearches);
+
+  const timeoutMin = Number(bing.timeoutMin ?? 12);
+  const timeoutMax = Number(bing.timeoutMax ?? 25);
+  bingTimeoutMinSlider.value = String(timeoutMin);
+  bingTimeoutMaxSlider.value = String(timeoutMax);
+  updateDualRangeVisual(timeoutMin, timeoutMax);
+
+  bingOpenRandomLinkToggle.checked = Boolean(bing.openRandomLink);
+  bingAutoEarnPageToggle.checked = Boolean(bing.autoBingEarnPage);
+  bingAutoCloseToggle.checked = Boolean(bing.autoCloseWhenDone);
+  bingOpenPointBreakdownToggle.checked = Boolean(bing.openPointBreakdown);
+}
+
+bingAutoEnabledToggle.addEventListener('change', () => {
+  saveBingAutomation({ enabled: bingAutoEnabledToggle.checked });
+});
+
+bingAutoScheduleToggle.addEventListener('change', () => {
+  saveBingAutomation({ scheduleEnabled: bingAutoScheduleToggle.checked });
+});
+
+bingAutoScheduleTime.addEventListener('change', () => {
+  if (bingAutoScheduleTime.value) {
+    saveBingAutomation({ scheduleTime: bingAutoScheduleTime.value });
+  }
+});
+
+bingMaxSearchesSlider.addEventListener('input', () => {
+  bingMaxSearchesValue.textContent = bingMaxSearchesSlider.value;
+});
+bingMaxSearchesSlider.addEventListener('change', () => {
+  saveBingAutomation({ maxSearches: Number(bingMaxSearchesSlider.value) });
+});
+
+function handleTimeoutRangeInput(changed) {
+  let minVal = Number(bingTimeoutMinSlider.value);
+  let maxVal = Number(bingTimeoutMaxSlider.value);
+  if (minVal > maxVal) {
+    if (changed === 'min') {
+      minVal = maxVal;
+      bingTimeoutMinSlider.value = String(minVal);
+    } else {
+      maxVal = minVal;
+      bingTimeoutMaxSlider.value = String(maxVal);
+    }
+  }
+  updateDualRangeVisual(minVal, maxVal);
+}
+
+bingTimeoutMinSlider.addEventListener('input', () => handleTimeoutRangeInput('min'));
+bingTimeoutMaxSlider.addEventListener('input', () => handleTimeoutRangeInput('max'));
+bingTimeoutMinSlider.addEventListener('change', () => {
+  saveBingAutomation({
+    timeoutMin: Number(bingTimeoutMinSlider.value),
+    timeoutMax: Number(bingTimeoutMaxSlider.value)
+  });
+});
+bingTimeoutMaxSlider.addEventListener('change', () => {
+  saveBingAutomation({
+    timeoutMin: Number(bingTimeoutMinSlider.value),
+    timeoutMax: Number(bingTimeoutMaxSlider.value)
+  });
+});
+
+bingOpenRandomLinkToggle.addEventListener('change', () => {
+  saveBingAutomation({ openRandomLink: bingOpenRandomLinkToggle.checked });
+});
+bingAutoEarnPageToggle.addEventListener('change', () => {
+  saveBingAutomation({ autoBingEarnPage: bingAutoEarnPageToggle.checked });
+});
+bingAutoCloseToggle.addEventListener('change', () => {
+  saveBingAutomation({ autoCloseWhenDone: bingAutoCloseToggle.checked });
+});
+bingOpenPointBreakdownToggle.addEventListener('change', () => {
+  saveBingAutomation({ openPointBreakdown: bingOpenPointBreakdownToggle.checked });
+});
+
 async function init() {
   currentState = await getState();
   renderArrangeLists();
   renderQolSwitches();
+  renderAutomationSettings();
 }
 
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== 'local') return;
-  if (changes.enabledTools || changes.availableTools || changes.qol || changes.protection) {
+  if (
+    changes.enabledTools ||
+    changes.availableTools ||
+    changes.qol ||
+    changes.automation ||
+    changes.protection
+  ) {
     currentState = await getState();
     renderArrangeLists();
     renderQolSwitches();
+    renderAutomationSettings();
   }
 });
 
