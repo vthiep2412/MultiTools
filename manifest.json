@@ -19,7 +19,8 @@
     "webNavigation",
     "notifications",
     "debugger",
-    "alarms"
+    "alarms",
+    "downloads"
   ],
   "host_permissions": [
     "*://*/*"

@@ -16,14 +16,8 @@ export const TOOLS = [
     hiddenInPopup: false
   },
   {
-    id: 'dummy-1',
-    name: 'Dummy Tool 1',
-    description: 'This tool will not be shown in the popup.',
-    hiddenInPopup: true
-  },
-  {
-    id: 'dummy-2',
-    name: 'Dummy Tool 2',
+    id: 'dummy-tool',
+    name: 'Dummy Tool',
     description: 'This tool will not be shown in the popup.',
     hiddenInPopup: true
   }

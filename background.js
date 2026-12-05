@@ -1466,35 +1466,182 @@ function enqueueBingAutomationSync() {
   return bingSyncQueue;
 }
 
-async function runBingAutomation() {
+const BING_AUTOMATION_TABS_KEY = 'bingAutomationTabs';
+const bingChildCloseTimers = new Map();
+let bingTabsQueue = Promise.resolve();
+
+function enqueueBingTabsOp(fn) {
+  const next = bingTabsQueue.then(fn, fn);
+  bingTabsQueue = next.catch(() => {});
+  return next;
+}
+
+async function getBingAutomationTabs() {
+  const data = await chrome.storage.session.get(BING_AUTOMATION_TABS_KEY);
+  const raw = data[BING_AUTOMATION_TABS_KEY];
+  return {
+    ownerTabIds: Array.isArray(raw?.ownerTabIds) ? raw.ownerTabIds : [],
+    childTabIds: Array.isArray(raw?.childTabIds) ? raw.childTabIds : []
+  };
+}
+
+async function saveBingAutomationTabs(tabs) {
+  await chrome.storage.session.set({
+    [BING_AUTOMATION_TABS_KEY]: {
+      ownerTabIds: Array.from(new Set(tabs.ownerTabIds || [])),
+      childTabIds: Array.from(new Set(tabs.childTabIds || []))
+    }
+  });
+}
+
+function registerBingOwnerTab(tabId) {
+  if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+  return enqueueBingTabsOp(async () => {
+    const tabs = await getBingAutomationTabs();
+    if (tabs.childTabIds.includes(tabId) || tabs.ownerTabIds.includes(tabId)) return;
+    tabs.ownerTabIds.push(tabId);
+    await saveBingAutomationTabs(tabs);
+  });
+}
+
+function clearBingChildTimer(tabId) {
+  const entry = bingChildCloseTimers.get(tabId);
+  if (!entry) return;
+  if (entry.fallbackTimer) clearTimeout(entry.fallbackTimer);
+  if (entry.closeTimer) clearTimeout(entry.closeTimer);
+  bingChildCloseTimers.delete(tabId);
+}
+
+function clearAllBingAutomationTabs() {
+  return enqueueBingTabsOp(async () => {
+    for (const tabId of Array.from(bingChildCloseTimers.keys())) {
+      clearBingChildTimer(tabId);
+    }
+    await saveBingAutomationTabs({ ownerTabIds: [], childTabIds: [] });
+  });
+}
+
+function scheduleBingChildTabClose(tabId, delayMs = 5000) {
+  const existing = bingChildCloseTimers.get(tabId);
+  if (existing?.closeTimer) return;
+  if (existing?.fallbackTimer) clearTimeout(existing.fallbackTimer);
+  const closeTimer = setTimeout(() => {
+    bingChildCloseTimers.delete(tabId);
+    enqueueBingTabsOp(async () => {
+      const tabs = await getBingAutomationTabs();
+      if (tabs.childTabIds.includes(tabId)) {
+        await saveBingAutomationTabs({
+          ownerTabIds: tabs.ownerTabIds,
+          childTabIds: tabs.childTabIds.filter((id) => id !== tabId)
+        });
+      }
+      await chrome.tabs.remove(tabId).catch(() => {});
+    });
+  }, delayMs);
+  bingChildCloseTimers.set(tabId, { fallbackTimer: null, closeTimer });
+}
+
+function trackBingChildTab(tabId, alreadyComplete = false) {
+  if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+  return enqueueBingTabsOp(async () => {
+    const tabs = await getBingAutomationTabs();
+    if (!tabs.childTabIds.includes(tabId)) {
+      tabs.childTabIds.push(tabId);
+      await saveBingAutomationTabs(tabs);
+    }
+    if (alreadyComplete) {
+      scheduleBingChildTabClose(tabId, 5000);
+    } else if (!bingChildCloseTimers.has(tabId)) {
+      const fallbackTimer = setTimeout(() => {
+        scheduleBingChildTabClose(tabId, 5000);
+      }, 10000);
+      bingChildCloseTimers.set(tabId, { fallbackTimer, closeTimer: null });
+    }
+  });
+}
+
+function removeTrackedBingTab(tabId) {
+  clearBingChildTimer(tabId);
+  return enqueueBingTabsOp(async () => {
+    const tabs = await getBingAutomationTabs();
+    if (!tabs.ownerTabIds.includes(tabId) && !tabs.childTabIds.includes(tabId)) return;
+    await saveBingAutomationTabs({
+      ownerTabIds: tabs.ownerTabIds.filter((id) => id !== tabId),
+      childTabIds: tabs.childTabIds.filter((id) => id !== tabId)
+    });
+  });
+}
+
+async function runBingAutomation(source = 'manual') {
   const state = await getState();
   if (!state.automation?.bing?.enabled) {
     return { ok: false, error: 'Bing Automate is disabled.' };
   }
   await enqueueBingAutomationSync();
+  await clearAllBingAutomationTabs();
+  const startedAt = Date.now();
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: true,
       searches: [],
       tabsToClose: [],
-      startedAt: Date.now()
+      nextTurnAt: null,
+      startedAt
+    },
+    bingAutomationMeta: {
+      lastRunAt: startedAt,
+      lastRunType: source
     }
   });
-  const seedQueries = ['latest world news', 'technology updates', 'science discoveries'];
+  const seedQueries = [
+    'latest world news',
+    'technology updates',
+    'science discoveries',
+    'space exploration missions',
+    'climate and weather trends',
+    'renewable energy breakthroughs',
+    'world history documentaries',
+    'popular travel destinations',
+    'healthy dinner recipes',
+    'classic literature summaries',
+    'wildlife conservation efforts',
+    'modern architecture designs',
+    'global economic outlook',
+    'astronomy telescope images',
+    'marine biology discoveries',
+    'olympic sports highlights',
+    'computer hardware reviews',
+    'national parks guide',
+    'music theory basics',
+    'ancient civilizations facts',
+    'deep sea ecosystems',
+    'robotics engineering news',
+    'culinary traditions around the world',
+    'electric vehicle innovations',
+    'photography composition tips',
+    'botanical gardens guide',
+    'quantum computing explained',
+    'archaeology recent finds',
+    'film festival award winners',
+    'astronomy constellations tonight'
+  ];
   const seed = seedQueries[Math.floor(Math.random() * seedQueries.length)];
   const tab = await chrome.tabs.create({
     url: `https://www.bing.com/search?q=${encodeURIComponent(seed)}&form=STARTSCRIPT`,
     active: true
   });
+  await registerBingOwnerTab(tab.id);
   return { ok: true, tabId: tab.id };
 }
 
 async function stopBingAutomation() {
+  await clearAllBingAutomationTabs();
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: false,
       searches: [],
-      tabsToClose: []
+      tabsToClose: [],
+      nextTurnAt: null
     }
   });
   return { ok: true };
@@ -1504,7 +1651,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== BING_AUTOMATE_ALARM) return;
   const state = await getState();
   if (state.automation?.bing?.enabled && state.automation?.bing?.scheduleEnabled) {
-    await runBingAutomation();
+    await runBingAutomation('scheduled');
   }
 });
 
@@ -1571,9 +1718,81 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
   }
 });
 
+chrome.tabs.onCreated.addListener((tab) => {
+  if (typeof tab?.id !== 'number' || typeof tab.openerTabId !== 'number') return;
+  enqueueBingTabsOp(async () => {
+    const [localData, state] = await Promise.all([
+      chrome.storage.local.get('bingAutomationRuntime'),
+      getState()
+    ]);
+    if (
+      !localData.bingAutomationRuntime?.running ||
+      !state.automation?.bing?.enabled ||
+      !state.automation?.bing?.autoCloseWhenDone
+    ) {
+      return;
+    }
+    const tracked = await getBingAutomationTabs();
+    if (!tracked.ownerTabIds.includes(tab.openerTabId) || tracked.ownerTabIds.includes(tab.id)) {
+      return;
+    }
+    if (!tracked.childTabIds.includes(tab.id)) {
+      tracked.childTabIds.push(tab.id);
+      await saveBingAutomationTabs(tracked);
+    }
+    if (tab.status === 'complete') {
+      scheduleBingChildTabClose(tab.id, 5000);
+    } else if (!bingChildCloseTimers.has(tab.id)) {
+      const fallbackTimer = setTimeout(() => {
+        scheduleBingChildTabClose(tab.id, 5000);
+      }, 10000);
+      bingChildCloseTimers.set(tab.id, { fallbackTimer, closeTimer: null });
+    }
+  });
+});
+
+chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
+  if (details.tabId < 0) return;
+  const rawUrl = String(details.url || '');
+  if (
+    rawUrl.startsWith('http://') ||
+    rawUrl.startsWith('https://') ||
+    rawUrl.startsWith('about:') ||
+    rawUrl.startsWith('blob:') ||
+    rawUrl.startsWith('data:')
+  ) {
+    return;
+  }
+  const localData = await chrome.storage.local.get('bingAutomationRuntime');
+  if (!localData.bingAutomationRuntime?.running) return;
+  const tracked = await getBingAutomationTabs();
+  if (!tracked.childTabIds.includes(details.tabId)) return;
+  clearBingChildTimer(details.tabId);
+  await chrome.tabs.update(details.tabId, { url: 'about:blank' }).catch(() => {});
+  await chrome.tabs.remove(details.tabId).catch(() => {});
+});
+
+chrome.downloads.onCreated.addListener(async (downloadItem) => {
+  if (!downloadItem || typeof downloadItem.id !== 'number') return;
+  const localData = await chrome.storage.local.get('bingAutomationRuntime');
+  if (!localData.bingAutomationRuntime?.running) return;
+  const tracked = await getBingAutomationTabs();
+  const fromTrackedTab =
+    typeof downloadItem.tabId === 'number' &&
+    downloadItem.tabId >= 0 &&
+    (tracked.childTabIds.includes(downloadItem.tabId) ||
+      tracked.ownerTabIds.includes(downloadItem.tabId));
+  const ref = `${downloadItem.referrer || ''} ${downloadItem.url || ''}`.toLowerCase();
+  const fromBingRewards = ref.includes('bing.com');
+  if (!fromTrackedTab && !fromBingRewards) return;
+  await chrome.downloads.cancel(downloadItem.id).catch(() => {});
+  await chrome.downloads.erase({ id: downloadItem.id }).catch(() => {});
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
   debugFrozenTabs.delete(tabId);
   handleTabRemovedAudioCleanup(tabId);
+  removeTrackedBingTab(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -1581,6 +1800,15 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
     unfreezeDebugTab(tabId);
   }
   handleTabUpdatedAudioSync(tabId, changeInfo);
+
+  if (changeInfo.status === 'complete') {
+    enqueueBingTabsOp(async () => {
+      const tracked = await getBingAutomationTabs();
+      if (tracked.childTabIds.includes(tabId)) {
+        scheduleBingChildTabClose(tabId, 5000);
+      }
+    });
+  }
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -1731,7 +1959,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       if (message.type === 'RUN_BING_AUTOMATION') {
-        const res = await runBingAutomation();
+        const res = await runBingAutomation('manual');
         sendResponse(res);
         return;
       }
@@ -1739,6 +1967,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.type === 'STOP_BING_AUTOMATION') {
         const res = await stopBingAutomation();
         sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'REGISTER_AUTOMATION_TAB') {
+        if (typeof sender.tab?.id === 'number') {
+          await registerBingOwnerTab(sender.tab.id);
+        }
+        sendResponse({ ok: true, tabId: sender.tab?.id ?? null });
         return;
       }
 
@@ -1751,6 +1987,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           url: message.url,
           active: Boolean(message.active)
         });
+        await registerBingOwnerTab(tab.id);
         sendResponse({ ok: true, tabId: tab.id });
         return;
       }

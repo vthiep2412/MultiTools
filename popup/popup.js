@@ -889,67 +889,143 @@ async function createBingAutomateCard() {
 
   header.append(title, statusPill);
 
+  const infoGrid = document.createElement('div');
+  infoGrid.className = 'automation-info-grid';
+
+  const createInfoItem = (labelText) => {
+    const item = document.createElement('div');
+    item.className = 'automation-info-item';
+    const label = document.createElement('span');
+    label.className = 'automation-info-label';
+    label.textContent = labelText;
+    const value = document.createElement('span');
+    value.className = 'automation-info-value';
+    item.append(label, value);
+    return { item, value };
+  };
+
+  const searchesInfo = createInfoItem('Searches left');
+  const waitInfo = createInfoItem('Turn wait');
+  const scheduleInfo = createInfoItem('Schedule');
+  const lastRunInfo = createInfoItem('Last run');
+  infoGrid.append(
+    searchesInfo.item,
+    waitInfo.item,
+    scheduleInfo.item,
+    lastRunInfo.item
+  );
+
   const actions = document.createElement('div');
   actions.className = 'automation-actions';
 
-  const runBtn = document.createElement('button');
-  runBtn.type = 'button';
-  runBtn.className = 'quick-btn active automation-btn';
-  runBtn.textContent = 'Run Automation';
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'quick-btn active automation-btn';
+  toggleBtn.textContent = 'Run Automation';
 
-  const stopBtn = document.createElement('button');
-  stopBtn.type = 'button';
-  stopBtn.className = 'quick-btn danger-active automation-btn';
-  stopBtn.textContent = 'Stop Automation';
+  const rewardsBtn = document.createElement('button');
+  rewardsBtn.type = 'button';
+  rewardsBtn.className = 'quick-btn automation-btn';
+  rewardsBtn.textContent = 'Open Rewards';
+
+  let currentRunning = false;
+  let currentNextTurnAt = null;
+
+  const formatLastRun = (meta) => {
+    if (!meta || !meta.lastRunAt) return 'Never';
+    const date = new Date(meta.lastRunAt);
+    if (Number.isNaN(date.getTime())) return 'Never';
+    const now = new Date();
+    const isToday =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+    const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const dayPrefix = isToday
+      ? 'Today'
+      : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const sourceLabel = meta.lastRunType === 'scheduled' ? 'Auto' : 'Manual';
+    return `${dayPrefix} ${timeStr} (${sourceLabel})`;
+  };
+
+  const updateCountdownUi = () => {
+    if (!currentRunning || typeof currentNextTurnAt !== 'number') {
+      waitInfo.value.textContent = '--';
+      return;
+    }
+    const secondsLeft = Math.max(0, Math.ceil((currentNextTurnAt - Date.now()) / 1000));
+    waitInfo.value.textContent = `${secondsLeft}s`;
+  };
 
   const syncRuntimeUi = async () => {
-    const data = await chrome.storage.local.get('bingAutomationRuntime');
+    const data = await chrome.storage.local.get([
+      'bingAutomationRuntime',
+      'bingAutomationMeta',
+      'automation'
+    ]);
     const rt = data.bingAutomationRuntime || {};
+    const meta = data.bingAutomationMeta || {};
+    const bingCfg = data.automation?.bing || {};
     const running = Boolean(rt.running);
     const remaining = Array.isArray(rt.searches) ? rt.searches.length : 0;
 
+    currentRunning = running;
+    currentNextTurnAt = typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null;
+
     statusPill.classList.toggle('running', running);
-    statusPill.textContent = running
-      ? remaining > 0
-        ? `Running · ${remaining} left`
-        : 'Running'
-      : 'Idle';
-    runBtn.disabled = running;
-    stopBtn.disabled = !running;
+    statusPill.textContent = running ? 'Running' : 'Idle';
+
+    searchesInfo.value.textContent = running ? String(remaining) : '--';
+    scheduleInfo.value.textContent = bingCfg.scheduleEnabled
+      ? `Daily ${bingCfg.scheduleTime || '09:00'}`
+      : 'Off';
+    lastRunInfo.value.textContent = formatLastRun(meta);
+    updateCountdownUi();
+
+    toggleBtn.className = running
+      ? 'quick-btn danger-active automation-btn'
+      : 'quick-btn active automation-btn';
+    toggleBtn.textContent = running ? 'Stop Automation' : 'Run Automation';
+    toggleBtn.disabled = false;
   };
 
-  runBtn.addEventListener('click', async () => {
-    runBtn.disabled = true;
+  toggleBtn.addEventListener('click', async () => {
+    toggleBtn.disabled = true;
     try {
-      await chrome.runtime.sendMessage({ type: 'RUN_BING_AUTOMATION' });
+      await chrome.runtime.sendMessage({
+        type: currentRunning ? 'STOP_BING_AUTOMATION' : 'RUN_BING_AUTOMATION'
+      });
     } finally {
       await syncRuntimeUi();
     }
   });
 
-  stopBtn.addEventListener('click', async () => {
-    stopBtn.disabled = true;
-    try {
-      await chrome.runtime.sendMessage({ type: 'STOP_BING_AUTOMATION' });
-    } finally {
-      await syncRuntimeUi();
-    }
+  rewardsBtn.addEventListener('click', async () => {
+    await chrome.tabs.create({ url: 'https://rewards.bing.com', active: true });
   });
 
   const onStorageChanged = (changes, areaName) => {
-    if (areaName === 'local' && changes.bingAutomationRuntime) {
+    if (
+      areaName === 'local' &&
+      (changes.bingAutomationRuntime || changes.bingAutomationMeta || changes.automation)
+    ) {
       syncRuntimeUi();
     }
   };
   chrome.storage.onChanged.addListener(onStorageChanged);
 
-  actions.append(runBtn, stopBtn);
-  card.append(header, actions);
+  const countdownTimer = setInterval(updateCountdownUi, 1000);
+
+  actions.append(toggleBtn, rewardsBtn);
+  card.append(header, infoGrid, actions);
   await syncRuntimeUi();
 
   return {
     card,
-    cleanup: () => chrome.storage.onChanged.removeListener(onStorageChanged)
+    cleanup: () => {
+      clearInterval(countdownTimer);
+      chrome.storage.onChanged.removeListener(onStorageChanged);
+    }
   };
 }
 
