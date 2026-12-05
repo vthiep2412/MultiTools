@@ -1087,3 +1087,47 @@
   display: flex;
   flex-direction: column;
 }
+
+.about-backup-card {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 18px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.about-backup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.about-backup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.about-backup-notice {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.about-backup-notice.is-success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.about-backup-notice.is-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

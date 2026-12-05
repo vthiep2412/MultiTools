@@ -599,6 +599,21 @@
 
           <div class="about-divider" aria-hidden="true"></div>
 
+          <div class="about-backup-card">
+            <div class="about-backup-header">
+              <div class="about-exp-copy">
+                <span class="qol-title">Backup &amp; Restore</span>
+                <span class="qol-desc">Export your settings to a JSON file or import a saved backup.</span>
+              </div>
+              <div class="about-backup-actions">
+                <button id="exportSettingsBtn" type="button" class="row-btn">Export</button>
+                <button id="importSettingsBtn" type="button" class="row-btn primary">Import</button>
+                <input id="importSettingsInput" type="file" accept=".json,application/json" hidden>
+              </div>
+            </div>
+            <div id="backupNotice" class="about-backup-notice" hidden></div>
+          </div>
+
           <label class="about-exp-card" for="showExperimentalToggle">
             <div class="about-exp-copy">
               <span class="qol-title">Show Experimental Stuff</span>

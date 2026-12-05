@@ -4,10 +4,14 @@ import {
   FINGERPRINT_OPTION_META,
   FINGERPRINT_PRESETS,
   TOOL_BY_ID,
+  applyTheme,
+  exportSettingsPayload,
   getExtensionVersion,
   getState,
+  importSettingsPayload,
   initThemeController,
   normalizeDomainEntry,
+  parseAndValidateSettingsImport,
   resolveFingerprintOptions,
   saveState,
   setThemeToggleContent,
@@ -93,6 +97,10 @@ const bingAutoCloseToggle = document.getElementById('bingAutoCloseToggle');
 const bingOpenPointBreakdownToggle = document.getElementById('bingOpenPointBreakdownToggle');
 
 const showExperimentalToggle = document.getElementById('showExperimentalToggle');
+const exportSettingsBtn = document.getElementById('exportSettingsBtn');
+const importSettingsBtn = document.getElementById('importSettingsBtn');
+const importSettingsInput = document.getElementById('importSettingsInput');
+const backupNotice = document.getElementById('backupNotice');
 const experimentalItems = Array.from(document.querySelectorAll('[data-experimental="true"]'));
 const aboutAppName = document.getElementById('aboutAppName');
 const aboutVersionBadge = document.getElementById('aboutVersionBadge');
@@ -159,6 +167,7 @@ function shiftTool(toolId, zone, delta) {
 
 function createToolRow(toolId, zone, index, total) {
   const tool = TOOL_BY_ID[toolId];
+  if (!tool) return null;
   const row = document.createElement('div');
   row.className = 'tool-row';
   row.draggable = true;
@@ -289,7 +298,8 @@ function renderZone(zoneEl, toolIds, zoneName, emptyMessage) {
   }
 
   toolIds.forEach((toolId, index) => {
-    zoneEl.appendChild(createToolRow(toolId, zoneName, index, toolIds.length));
+    const row = createToolRow(toolId, zoneName, index, toolIds.length);
+    if (row) zoneEl.appendChild(row);
   });
 }
 
@@ -959,6 +969,92 @@ showExperimentalToggle.addEventListener('change', async () => {
     showExperimental: showExperimentalToggle.checked
   });
   renderExperimentalControls();
+});
+
+function setBackupNotice(message = '', variant = '') {
+  if (!message) {
+    backupNotice.hidden = true;
+    backupNotice.textContent = '';
+    backupNotice.className = 'about-backup-notice';
+    return;
+  }
+  backupNotice.textContent = message;
+  backupNotice.className = `about-backup-notice ${variant === 'success' ? 'is-success' : 'is-error'}`;
+  backupNotice.hidden = false;
+}
+
+exportSettingsBtn.addEventListener('click', async () => {
+  setBackupNotice();
+  exportSettingsBtn.disabled = true;
+  try {
+    const payload = await exportSettingsPayload();
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `multitools-settings-${dateStamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setBackupNotice('Settings exported.', 'success');
+  } catch (err) {
+    setBackupNotice(err?.message || 'Failed to export settings.', 'error');
+  } finally {
+    exportSettingsBtn.disabled = false;
+  }
+});
+
+importSettingsBtn.addEventListener('click', () => {
+  setBackupNotice();
+  importSettingsInput.click();
+});
+
+importSettingsInput.addEventListener('change', async () => {
+  const file = importSettingsInput.files?.[0];
+  if (!file) return;
+
+  importSettingsBtn.disabled = true;
+  try {
+    const rawText = await file.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new Error('Selected file is not valid JSON.');
+    }
+
+    parseAndValidateSettingsImport(parsed);
+
+    const confirmed = await openConfirmModal({
+      title: 'Import settings?',
+      description: 'This will replace your current settings with the values from this backup.',
+      confirmLabel: 'Import'
+    });
+    if (!confirmed) return;
+
+    currentState = await importSettingsPayload(parsed);
+    const appliedTheme = applyTheme(currentState.theme);
+    setThemeToggleContent(themeToggleBtn, appliedTheme, true);
+    renderArrangeLists();
+    renderQolSwitches();
+    renderAutomationSettings();
+
+    await Promise.allSettled([
+      chrome.runtime.sendMessage({ type: 'SYNC_QOL' }),
+      chrome.runtime.sendMessage({ type: 'SYNC_PROTECTION' }),
+      chrome.runtime.sendMessage({ type: 'SYNC_BING_AUTOMATION' })
+    ]);
+
+    setBackupNotice('Settings imported.', 'success');
+  } catch (err) {
+    setBackupNotice(err?.message || 'Failed to import settings.', 'error');
+  } finally {
+    importSettingsInput.value = '';
+    importSettingsBtn.disabled = false;
+  }
 });
 
 async function init() {

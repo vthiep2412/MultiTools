@@ -275,16 +275,80 @@ export const DEFAULT_STATE = {
   theme: 'dark'
 };
 
+export const SETTINGS_EXPORT_SCHEMA_VERSION = 1;
+
 /**
- * Ensures stored state has valid tool lists, QOL booleans, and theme value.
+ * Keys in chrome.storage.local reserved for runtime/install state rather than user settings.
+ */
+export const NON_SETTINGS_STORAGE_KEYS = new Set([
+  'bingAutomationRuntime',
+  'bingAutomationMeta',
+  'extensionVersion',
+  'previousExtensionVersion'
+]);
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function cloneJsonSafe(value) {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined && typeof item !== 'function' && typeof item !== 'symbol')
+      .map((item) => cloneJsonSafe(item));
+  }
+  if (isPlainObject(value)) {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (UNSAFE_OBJECT_KEYS.has(key)) continue;
+      if (val === undefined || typeof val === 'function' || typeof val === 'symbol') continue;
+      out[key] = cloneJsonSafe(val);
+    }
+    return out;
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) return null;
+  return value;
+}
+
+function deepMergePlainObjects(base, patch) {
+  const result = isPlainObject(base) ? cloneJsonSafe(base) : {};
+  if (!isPlainObject(patch)) return result;
+  for (const [key, val] of Object.entries(patch)) {
+    if (UNSAFE_OBJECT_KEYS.has(key) || val === undefined) continue;
+    if (isPlainObject(val) && isPlainObject(result[key])) {
+      result[key] = deepMergePlainObjects(result[key], val);
+    } else {
+      result[key] = cloneJsonSafe(val);
+    }
+  }
+  return result;
+}
+
+/**
+ * Ensures stored state has valid tool lists, QOL booleans, and theme value,
+ * while preserving unknown/future settings keys for forward compatibility.
  */
 export function normalizeState(raw = {}) {
+  const safeRaw = {};
+  if (isPlainObject(raw)) {
+    for (const [key, val] of Object.entries(raw)) {
+      if (UNSAFE_OBJECT_KEYS.has(key) || NON_SETTINGS_STORAGE_KEYS.has(key) || val === undefined) {
+        continue;
+      }
+      safeRaw[key] = cloneJsonSafe(val);
+    }
+  }
+
   const validIds = new Set(TOOLS.map((t) => t.id));
   const seen = new Set();
 
   const enabledTools = [];
-  if (Array.isArray(raw.enabledTools)) {
-    for (const id of raw.enabledTools) {
+  if (Array.isArray(safeRaw.enabledTools)) {
+    for (const id of safeRaw.enabledTools) {
       if (validIds.has(id) && !seen.has(id)) {
         seen.add(id);
         enabledTools.push(id);
@@ -293,8 +357,8 @@ export function normalizeState(raw = {}) {
   }
 
   const availableTools = [];
-  if (Array.isArray(raw.availableTools)) {
-    for (const id of raw.availableTools) {
+  if (Array.isArray(safeRaw.availableTools)) {
+    for (const id of safeRaw.availableTools) {
       if (validIds.has(id) && !seen.has(id)) {
         seen.add(id);
         availableTools.push(id);
@@ -309,14 +373,11 @@ export function normalizeState(raw = {}) {
     }
   }
 
-  const rawQol = raw.qol && typeof raw.qol === 'object' ? raw.qol : {};
-  const rawAutomation =
-    raw.automation && typeof raw.automation === 'object' ? raw.automation : {};
-  const rawBing =
-    rawAutomation.bing && typeof rawAutomation.bing === 'object' ? rawAutomation.bing : {};
-  const rawProtection =
-    raw.protection && typeof raw.protection === 'object' ? raw.protection : {};
-  const theme = raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark';
+  const rawQol = isPlainObject(safeRaw.qol) ? safeRaw.qol : {};
+  const rawAutomation = isPlainObject(safeRaw.automation) ? safeRaw.automation : {};
+  const rawBing = isPlainObject(rawAutomation.bing) ? rawAutomation.bing : {};
+  const rawProtection = isPlainObject(safeRaw.protection) ? safeRaw.protection : {};
+  const theme = safeRaw.theme === 'light' || safeRaw.theme === 'system' ? safeRaw.theme : 'dark';
 
   const clampInt = (val, min, max, fallback) => {
     const n = Number(val);
@@ -339,11 +400,10 @@ export function normalizeState(raw = {}) {
     ? rawProtection.fingerprintMode
     : 'standard';
 
-  const rawFpOpts =
-    rawProtection.fingerprintOptions && typeof rawProtection.fingerprintOptions === 'object'
-      ? rawProtection.fingerprintOptions
-      : {};
-  const fingerprintOptions = {};
+  const rawFpOpts = isPlainObject(rawProtection.fingerprintOptions)
+    ? rawProtection.fingerprintOptions
+    : {};
+  const fingerprintOptions = deepMergePlainObjects(FINGERPRINT_PRESETS.standard, rawFpOpts);
   for (const meta of FINGERPRINT_OPTION_META) {
     fingerprintOptions[meta.key] =
       rawFpOpts[meta.key] === undefined
@@ -351,140 +411,154 @@ export function normalizeState(raw = {}) {
         : Boolean(rawFpOpts[meta.key]);
   }
 
+  const qol = deepMergePlainObjects(DEFAULT_STATE.qol, rawQol);
+  for (const [key, defaultVal] of Object.entries(DEFAULT_STATE.qol)) {
+    if (typeof defaultVal === 'boolean') {
+      qol[key] = rawQol[key] === undefined ? defaultVal : Boolean(rawQol[key]);
+    }
+  }
+
+  const automation = deepMergePlainObjects(DEFAULT_STATE.automation, rawAutomation);
+  automation.bing = deepMergePlainObjects(DEFAULT_STATE.automation.bing, rawBing);
+  Object.assign(automation.bing, {
+    enabled: Boolean(rawBing.enabled),
+    scheduleEnabled: Boolean(rawBing.scheduleEnabled),
+    scheduleTime,
+    maxSearches,
+    timeoutMin,
+    timeoutMax,
+    openRandomLink:
+      rawBing.openRandomLink === undefined ? true : Boolean(rawBing.openRandomLink),
+    autoBingEarnPage:
+      rawBing.autoBingEarnPage === undefined ? true : Boolean(rawBing.autoBingEarnPage),
+    autoCloseWhenDone:
+      rawBing.autoCloseWhenDone === undefined ? true : Boolean(rawBing.autoCloseWhenDone),
+    openPointBreakdown: Boolean(rawBing.openPointBreakdown)
+  });
+
+  const protection = deepMergePlainObjects(DEFAULT_STATE.protection, rawProtection);
+  Object.assign(protection, {
+    unicodeDomainWarning:
+      rawProtection.unicodeDomainWarning === undefined
+        ? true
+        : Boolean(rawProtection.unicodeDomainWarning),
+    fingerprintMode,
+    fingerprintOptions,
+    clipboardCopyGuard: Boolean(rawProtection.clipboardCopyGuard),
+    crossOriginFormGuard:
+      rawProtection.crossOriginFormGuard === undefined
+        ? true
+        : Boolean(rawProtection.crossOriginFormGuard),
+    secretPasteGuard: Boolean(rawProtection.secretPasteGuard),
+    fullscreenLoginGuard: Boolean(rawProtection.fullscreenLoginGuard),
+    clickfixGuard:
+      rawProtection.clickfixGuard === undefined
+        ? true
+        : Boolean(rawProtection.clickfixGuard),
+    oauthScopeGuard:
+      rawProtection.oauthScopeGuard === undefined
+        ? true
+        : Boolean(rawProtection.oauthScopeGuard),
+    blobDataCredentialGuard:
+      rawProtection.blobDataCredentialGuard === undefined
+        ? true
+        : Boolean(rawProtection.blobDataCredentialGuard),
+    linkSwapGuard: Boolean(rawProtection.linkSwapGuard),
+    postMessageGuardMode:
+      rawProtection.postMessageGuardMode === 'silent' ||
+      rawProtection.postMessageGuardMode === 'modal'
+        ? rawProtection.postMessageGuardMode
+        : 'off',
+    reverseTabnabGuard:
+      rawProtection.reverseTabnabGuard === undefined
+        ? true
+        : Boolean(rawProtection.reverseTabnabGuard),
+    extraAntiTracking:
+      rawProtection.extraAntiTracking === 'on' ||
+      rawProtection.extraAntiTracking === 'all' ||
+      rawProtection.extraAntiTracking === 'off'
+        ? rawProtection.extraAntiTracking
+        : rawProtection.extraAntiTracking === true
+          ? 'on'
+          : 'off',
+    extraAntiTrackingSites: normalizeDomainList(rawProtection.extraAntiTrackingSites),
+    protectionAllowlist: normalizeDomainList(rawProtection.protectionAllowlist),
+    allowedFormTargets: normalizeFormTargets(rawProtection.allowedFormTargets)
+  });
+
+  const baseState = deepMergePlainObjects(DEFAULT_STATE, safeRaw);
   return {
+    ...baseState,
     enabledTools,
     availableTools,
-    qol: {
-      spotifyUnlocker: Boolean(rawQol.spotifyUnlocker),
-      tabDebugFreezeMenu: Boolean(rawQol.tabDebugFreezeMenu),
-      tabFreezeMenu: Boolean(rawQol.tabFreezeMenu),
-      blockCtrlSSave: Boolean(rawQol.blockCtrlSSave),
-      blockCtrlDFavorite: Boolean(rawQol.blockCtrlDFavorite),
-      blockMouseSideNav: Boolean(rawQol.blockMouseSideNav),
-      autoBypassBlocked: Boolean(rawQol.autoBypassBlocked),
-      youtubeShortControl: Boolean(rawQol.youtubeShortControl),
-      youtubeVideoControl: Boolean(rawQol.youtubeVideoControl)
-    },
-    automation: {
-      bing: {
-        enabled: Boolean(rawBing.enabled),
-        scheduleEnabled: Boolean(rawBing.scheduleEnabled),
-        scheduleTime,
-        maxSearches,
-        timeoutMin,
-        timeoutMax,
-        openRandomLink:
-          rawBing.openRandomLink === undefined ? true : Boolean(rawBing.openRandomLink),
-        autoBingEarnPage:
-          rawBing.autoBingEarnPage === undefined ? true : Boolean(rawBing.autoBingEarnPage),
-        autoCloseWhenDone:
-          rawBing.autoCloseWhenDone === undefined ? true : Boolean(rawBing.autoCloseWhenDone),
-        openPointBreakdown: Boolean(rawBing.openPointBreakdown)
-      }
-    },
-    protection: {
-      unicodeDomainWarning:
-        rawProtection.unicodeDomainWarning === undefined
-          ? true
-          : Boolean(rawProtection.unicodeDomainWarning),
-      fingerprintMode,
-      fingerprintOptions,
-      clipboardCopyGuard: Boolean(rawProtection.clipboardCopyGuard),
-      crossOriginFormGuard:
-        rawProtection.crossOriginFormGuard === undefined
-          ? true
-          : Boolean(rawProtection.crossOriginFormGuard),
-      secretPasteGuard: Boolean(rawProtection.secretPasteGuard),
-      fullscreenLoginGuard: Boolean(rawProtection.fullscreenLoginGuard),
-      clickfixGuard:
-        rawProtection.clickfixGuard === undefined
-          ? true
-          : Boolean(rawProtection.clickfixGuard),
-      oauthScopeGuard:
-        rawProtection.oauthScopeGuard === undefined
-          ? true
-          : Boolean(rawProtection.oauthScopeGuard),
-      blobDataCredentialGuard:
-        rawProtection.blobDataCredentialGuard === undefined
-          ? true
-          : Boolean(rawProtection.blobDataCredentialGuard),
-      linkSwapGuard: Boolean(rawProtection.linkSwapGuard),
-      postMessageGuardMode:
-        rawProtection.postMessageGuardMode === 'silent' ||
-        rawProtection.postMessageGuardMode === 'modal'
-          ? rawProtection.postMessageGuardMode
-          : 'off',
-      reverseTabnabGuard:
-        rawProtection.reverseTabnabGuard === undefined
-          ? true
-          : Boolean(rawProtection.reverseTabnabGuard),
-      extraAntiTracking:
-        rawProtection.extraAntiTracking === 'on' ||
-        rawProtection.extraAntiTracking === 'all' ||
-        rawProtection.extraAntiTracking === 'off'
-          ? rawProtection.extraAntiTracking
-          : rawProtection.extraAntiTracking === true
-            ? 'on'
-            : 'off',
-      extraAntiTrackingSites: normalizeDomainList(rawProtection.extraAntiTrackingSites),
-      protectionAllowlist: normalizeDomainList(rawProtection.protectionAllowlist),
-      allowedFormTargets: normalizeFormTargets(rawProtection.allowedFormTargets)
-    },
-    showExperimental: Boolean(raw.showExperimental),
+    qol,
+    automation,
+    protection,
+    showExperimental: Boolean(safeRaw.showExperimental),
     theme
   };
 }
 
 export async function getState() {
-  const raw = await chrome.storage.local.get([
-    'enabledTools',
-    'availableTools',
-    'qol',
-    'automation',
-    'protection',
-    'showExperimental',
-    'theme'
-  ]);
+  const raw = await chrome.storage.local.get(null);
   return normalizeState(raw);
 }
 
 export async function saveState(partial) {
   const current = await getState();
-  const nextAutomation = partial.automation
-    ? {
-        ...current.automation,
-        ...partial.automation,
-        bing: partial.automation.bing
-          ? {
-              ...current.automation.bing,
-              ...partial.automation.bing
-            }
-          : current.automation.bing
-      }
-    : current.automation;
-
-  const nextProtection = partial.protection
-    ? {
-        ...current.protection,
-        ...partial.protection,
-        fingerprintOptions: partial.protection.fingerprintOptions
-          ? {
-              ...current.protection.fingerprintOptions,
-              ...partial.protection.fingerprintOptions
-            }
-          : current.protection.fingerprintOptions
-      }
-    : current.protection;
-
-  const merged = normalizeState({
-    ...current,
-    ...partial,
-    qol: partial.qol ? { ...current.qol, ...partial.qol } : current.qol,
-    automation: nextAutomation,
-    protection: nextProtection
-  });
+  const merged = normalizeState(deepMergePlainObjects(current, partial));
   await chrome.storage.local.set(merged);
   return merged;
+}
+
+export async function exportSettingsPayload() {
+  const settings = await getState();
+  return {
+    app: APP_META.name,
+    schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    extensionVersion: getExtensionVersion(),
+    settings
+  };
+}
+
+export function parseAndValidateSettingsImport(payload) {
+  if (!isPlainObject(payload)) {
+    throw new Error('Settings file must contain a JSON object.');
+  }
+  if (
+    payload.app !== undefined &&
+    (typeof payload.app !== 'string' ||
+      payload.app.toLowerCase() !== APP_META.name.toLowerCase())
+  ) {
+    throw new Error('This file is not a MultiTools settings backup.');
+  }
+  if (!isPlainObject(payload.settings)) {
+    throw new Error('Invalid settings backup: missing settings data.');
+  }
+  if (
+    payload.schemaVersion !== undefined &&
+    (typeof payload.schemaVersion !== 'number' ||
+      !Number.isFinite(payload.schemaVersion) ||
+      payload.schemaVersion < 1)
+  ) {
+    throw new Error('Invalid settings backup: unsupported schema version.');
+  }
+  return normalizeState(payload.settings);
+}
+
+export async function importSettingsPayload(payload) {
+  const nextState = parseAndValidateSettingsImport(payload);
+  const existing = await chrome.storage.local.get(null);
+  const nextKeys = new Set(Object.keys(nextState));
+  const keysToRemove = Object.keys(existing).filter(
+    (key) => !NON_SETTINGS_STORAGE_KEYS.has(key) && !nextKeys.has(key)
+  );
+  if (keysToRemove.length > 0) {
+    await chrome.storage.local.remove(keysToRemove);
+  }
+  await chrome.storage.local.set(nextState);
+  return nextState;
 }
 
 const SUN_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`;
