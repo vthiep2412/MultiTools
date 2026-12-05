@@ -214,7 +214,10 @@ export const DEFAULT_STATE = {
     tabDebugFreezeMenu: false,
     tabFreezeMenu: false,
     blockCtrlSSave: false,
-    blockMouseSideNav: false
+    blockMouseSideNav: false,
+    autoBypassBlocked: false,
+    youtubeShortControl: false,
+    youtubeVideoControl: false
   },
   automation: {
     bing: {
@@ -336,7 +339,10 @@ export function normalizeState(raw = {}) {
       tabDebugFreezeMenu: Boolean(rawQol.tabDebugFreezeMenu),
       tabFreezeMenu: Boolean(rawQol.tabFreezeMenu),
       blockCtrlSSave: Boolean(rawQol.blockCtrlSSave),
-      blockMouseSideNav: Boolean(rawQol.blockMouseSideNav)
+      blockMouseSideNav: Boolean(rawQol.blockMouseSideNav),
+      autoBypassBlocked: Boolean(rawQol.autoBypassBlocked),
+      youtubeShortControl: Boolean(rawQol.youtubeShortControl),
+      youtubeVideoControl: Boolean(rawQol.youtubeVideoControl)
     },
     automation: {
       bing: {

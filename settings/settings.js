@@ -29,6 +29,9 @@ const tabDebugFreezeToggle = document.getElementById('tabDebugFreezeToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
 const blockCtrlSSaveToggle = document.getElementById('blockCtrlSSaveToggle');
 const blockMouseSideNavToggle = document.getElementById('blockMouseSideNavToggle');
+const autoBypassBlockedToggle = document.getElementById('autoBypassBlockedToggle');
+const youtubeShortControlToggle = document.getElementById('youtubeShortControlToggle');
+const youtubeVideoControlToggle = document.getElementById('youtubeVideoControlToggle');
 const tabDebugFreezeNotice = document.getElementById('tabDebugFreezeNotice');
 const tabFreezeNotice = document.getElementById('tabFreezeNotice');
 const unicodeWarningToggle = document.getElementById('unicodeWarningToggle');
@@ -493,6 +496,9 @@ function renderQolSwitches() {
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
   blockCtrlSSaveToggle.checked = currentState.qol.blockCtrlSSave;
   blockMouseSideNavToggle.checked = currentState.qol.blockMouseSideNav;
+  autoBypassBlockedToggle.checked = currentState.qol.autoBypassBlocked;
+  youtubeShortControlToggle.checked = currentState.qol.youtubeShortControl;
+  youtubeVideoControlToggle.checked = currentState.qol.youtubeVideoControl;
   unicodeWarningToggle.checked = currentState.protection.unicodeDomainWarning;
   clipboardGuardToggle.checked = currentState.protection.clipboardCopyGuard;
   crossOriginFormToggle.checked = currentState.protection.crossOriginFormGuard;
@@ -550,6 +556,18 @@ blockCtrlSSaveToggle.addEventListener('change', () => {
 
 blockMouseSideNavToggle.addEventListener('change', () => {
   saveQolAndSync({ blockMouseSideNav: blockMouseSideNavToggle.checked });
+});
+
+autoBypassBlockedToggle.addEventListener('change', () => {
+  saveQolAndSync({ autoBypassBlocked: autoBypassBlockedToggle.checked });
+});
+
+youtubeShortControlToggle.addEventListener('change', () => {
+  saveQolAndSync({ youtubeShortControl: youtubeShortControlToggle.checked });
+});
+
+youtubeVideoControlToggle.addEventListener('change', () => {
+  saveQolAndSync({ youtubeVideoControl: youtubeVideoControlToggle.checked });
 });
 
 function bindTabMenuToggle(toggleEl, noticeEl, stateKey) {

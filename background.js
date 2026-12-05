@@ -6,9 +6,11 @@ import {
   saveState
 } from './shared/tools-registry.js';
 import { inspectUrlDomain } from './shared/punycode.js';
+import './content/bypass-rules-data.js';
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 const WARNING_PATH = 'protection/unicode-warning.html';
+const BYPASS_BANNER_PATH = 'protection/bypass-banner.html';
 const SPOTIFY_SCRIPT_ID = 'spotify-unlocker';
 const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
 const FP_SHIELD_SCRIPT_ID = 'fingerprint-shield';
@@ -16,10 +18,14 @@ const MAIN_GUARDS_SCRIPT_ID = 'main-guards';
 const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
 const EXTRA_ANTI_TRACKING_SCRIPT_ID = 'extra-anti-tracking';
 const QOL_GUARDS_SCRIPT_ID = 'qol-guards';
+const YOUTUBE_CONTROLS_SCRIPT_ID = 'youtube-controls';
+const YOUTUBE_MATCHES = ['https://www.youtube.com/*'];
+const AUTO_BYPASS_SCRIPT_ID = 'auto-bypass';
 const BING_AUTOMATE_SCRIPT_ID = 'bing-automate';
 const BING_AUTOMATE_ALARM = 'bing-automate-daily';
 const BING_AUTOMATE_MATCHES = ['https://www.bing.com/*', 'https://rewards.bing.com/*'];
 const WEB_MATCHES = ['http://*/*', 'https://*/*'];
+const MENU_OPEN_SETTINGS = 'open-settings';
 const MENU_DEBUG_FREEZE_THIS = 'debug-freeze-this-tab';
 const MENU_FREEZE_THIS = 'freeze-this-tab';
 
@@ -725,9 +731,16 @@ async function syncTabFreezeMenu(qol) {
   const enableDebugFreeze = Boolean(qol?.tabDebugFreezeMenu);
   const enableUnload = Boolean(qol?.tabFreezeMenu);
 
+  // Always create Open Settings first so it sits at the top of the action right-click menu.
+  const openSettingsRes = await createContextMenu({
+    id: MENU_OPEN_SETTINGS,
+    title: 'Open Settings',
+    contexts: ['action']
+  });
+
   if (!enableDebugFreeze && !enableUnload) {
-    console.info('[Multitools] Tab freeze/unload menus cleared (disabled).');
-    return { ok: true, hasTabContext, error: null };
+    console.info('[Multitools] Action menu synced (Open Settings only).', openSettingsRes);
+    return { ok: true, hasTabContext, error: openSettingsRes.error };
   }
 
   const contexts = ['action'];
@@ -756,9 +769,26 @@ async function syncTabFreezeMenu(qol) {
     contexts,
     enableDebugFreeze,
     enableUnload,
+    openSettingsRes,
     ...res
   });
   return { ...res, hasTabContext };
+}
+
+async function injectScriptIntoMatchingTabs(matches, files, allFrames = true) {
+  const tabs = await chrome.tabs.query({ url: matches });
+  for (const tab of tabs) {
+    if (typeof tab.id !== 'number' || tab.discarded) continue;
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames },
+        files,
+        world: 'ISOLATED'
+      });
+    } catch {
+      // Ignore restricted or transitioning tabs.
+    }
+  }
 }
 
 async function syncQolGuards(qol) {
@@ -783,21 +813,51 @@ async function syncQolGuards(qol) {
       : null;
 
   await replaceDynamicContentScript(QOL_GUARDS_SCRIPT_ID, definition);
+  if (definition) {
+    await injectScriptIntoMatchingTabs(WEB_MATCHES, definition.js, true);
+  }
+}
 
-  if (!definition) return;
+async function syncYouTubeControls(qol) {
+  const flagFiles = [];
+  if (qol?.youtubeShortControl) {
+    flagFiles.push('content/qol-flags/youtube-short.js');
+  }
+  if (qol?.youtubeVideoControl) {
+    flagFiles.push('content/qol-flags/youtube-video.js');
+  }
 
-  const tabs = await chrome.tabs.query({ url: WEB_MATCHES });
-  for (const tab of tabs) {
-    if (typeof tab.id !== 'number' || tab.discarded) continue;
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id, allFrames: true },
-        files: definition.js,
-        world: 'ISOLATED'
-      });
-    } catch {
-      // Ignore restricted or transitioning tabs.
-    }
+  const definition =
+    flagFiles.length > 0
+      ? {
+          matches: YOUTUBE_MATCHES,
+          js: [...flagFiles, 'content/youtube-controls.js'],
+          runAt: 'document_idle',
+          world: 'ISOLATED',
+          allFrames: false
+        }
+      : null;
+
+  await replaceDynamicContentScript(YOUTUBE_CONTROLS_SCRIPT_ID, definition);
+  if (definition) {
+    await injectScriptIntoMatchingTabs(YOUTUBE_MATCHES, definition.js, false);
+  }
+}
+
+async function syncAutoBypass(qol) {
+  const definition = qol?.autoBypassBlocked
+    ? {
+        matches: WEB_MATCHES,
+        js: ['content/bypass-rules-data.js', 'content/auto-bypass.js'],
+        runAt: 'document_end',
+        world: 'ISOLATED',
+        allFrames: false
+      }
+    : null;
+
+  await replaceDynamicContentScript(AUTO_BYPASS_SCRIPT_ID, definition);
+  if (definition) {
+    await injectScriptIntoMatchingTabs(WEB_MATCHES, definition.js, false);
   }
 }
 
@@ -807,11 +867,21 @@ function enqueueQolSync() {
     let spotifyError = null;
     let tabMenuResult = { ok: true, error: null };
     let qolGuardsError = null;
+    let youtubeControlsError = null;
+    let autoBypassError = null;
 
-    const [spotifyOutcome, menuOutcome, qolGuardsOutcome] = await Promise.allSettled([
+    const [
+      spotifyOutcome,
+      menuOutcome,
+      qolGuardsOutcome,
+      youtubeOutcome,
+      autoBypassOutcome
+    ] = await Promise.allSettled([
       syncSpotifyUnlocker(state.qol.spotifyUnlocker),
       syncTabFreezeMenu(state.qol),
-      syncQolGuards(state.qol)
+      syncQolGuards(state.qol),
+      syncYouTubeControls(state.qol),
+      syncAutoBypass(state.qol)
     ]);
 
     if (spotifyOutcome.status === 'rejected') {
@@ -834,7 +904,23 @@ function enqueueQolSync() {
       console.error('[Multitools] QOL guards sync error:', qolGuardsOutcome.reason);
     }
 
-    return { spotifyError, tabMenuResult, qolGuardsError };
+    if (youtubeOutcome.status === 'rejected') {
+      youtubeControlsError = youtubeOutcome.reason?.message || String(youtubeOutcome.reason);
+      console.error('[Multitools] YouTube controls sync error:', youtubeOutcome.reason);
+    }
+
+    if (autoBypassOutcome.status === 'rejected') {
+      autoBypassError = autoBypassOutcome.reason?.message || String(autoBypassOutcome.reason);
+      console.error('[Multitools] Auto bypass sync error:', autoBypassOutcome.reason);
+    }
+
+    return {
+      spotifyError,
+      tabMenuResult,
+      qolGuardsError,
+      youtubeControlsError,
+      autoBypassError
+    };
   });
 
   qolSyncQueue = run.catch(() => {});
@@ -1201,6 +1287,77 @@ function isValidHttpUrl(rawUrl) {
     return false;
   }
 }
+
+const bypassRedirectCooldown = new Map();
+
+async function getIgnoredBypassDomains() {
+  const data = await chrome.storage.session.get('ignoredBypassDomains');
+  return Array.isArray(data.ignoredBypassDomains) ? data.ignoredBypassDomains : [];
+}
+
+async function ignoreBypassDomainForSession(domain) {
+  const normalized = normalizeDomainEntry(domain);
+  if (!normalized) return [];
+  const list = await getIgnoredBypassDomains();
+  if (!list.includes(normalized)) {
+    list.push(normalized);
+    await chrome.storage.session.set({ ignoredBypassDomains: list });
+  }
+  return list;
+}
+
+function buildBypassBannerUrl(targetUrl, errorCode) {
+  const bannerUrl = new URL(chrome.runtime.getURL(BYPASS_BANNER_PATH));
+  bannerUrl.searchParams.set('target', targetUrl);
+  if (errorCode) {
+    bannerUrl.searchParams.set('error', errorCode);
+  }
+  return bannerUrl.toString();
+}
+
+chrome.webNavigation.onErrorOccurred.addListener(
+  async (details) => {
+    if (details.frameId !== 0 || details.tabId < 0) return;
+    if (details.frameType && details.frameType !== 'outermost_frame') return;
+    if (!isValidHttpUrl(details.url)) return;
+
+    const rules = globalThis.__mtBypassRules;
+    if (!rules || rules.isBypassExcludedUrl(details.url)) return;
+
+    const isSilent = rules.SILENT_NETWORK_ERRORS.includes(details.error);
+    const isBanner = rules.BANNER_NETWORK_ERRORS.includes(details.error);
+    if (!isSilent && !isBanner) return;
+
+    const state = await getState();
+    if (!state.qol.autoBypassBlocked) return;
+
+    let hostname = '';
+    try {
+      hostname = new URL(details.url).hostname.toLowerCase();
+    } catch {
+      return;
+    }
+
+    const ignored = await getIgnoredBypassDomains();
+    if (rules.isIgnoredBypassHost(hostname, ignored)) return;
+
+    const prev = bypassRedirectCooldown.get(details.tabId);
+    const now = Date.now();
+    if (prev && prev.url === details.url && now - prev.at < 10000) return;
+    bypassRedirectCooldown.set(details.tabId, { url: details.url, at: now });
+
+    const nextUrl = isSilent
+      ? rules.buildRemovePaywallUrl(details.url)
+      : buildBypassBannerUrl(details.url, details.error);
+
+    try {
+      await chrome.tabs.update(details.tabId, { url: nextUrl });
+    } catch {
+      // Ignore if tab closed before redirect.
+    }
+  },
+  { url: [{ schemes: ['http', 'https'] }] }
+);
 
 chrome.webNavigation.onBeforeNavigate.addListener(
   async (details) => {
@@ -1685,7 +1842,9 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === MENU_DEBUG_FREEZE_THIS) {
+  if (info.menuItemId === MENU_OPEN_SETTINGS) {
+    chrome.runtime.openOptionsPage();
+  } else if (info.menuItemId === MENU_DEBUG_FREEZE_THIS) {
     debugFreezeSingleTab(tab);
   } else if (info.menuItemId === MENU_FREEZE_THIS) {
     freezeSingleTab(tab);
@@ -1791,6 +1950,7 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   debugFrozenTabs.delete(tabId);
+  bypassRedirectCooldown.delete(tabId);
   handleTabRemovedAudioCleanup(tabId);
   removeTrackedBingTab(tabId);
 });
@@ -1949,6 +2109,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           await chrome.tabs.remove(tabId);
         }
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (message.type === 'IGNORE_BYPASS_DOMAIN') {
+        const list = await ignoreBypassDomainForSession(message.hostname);
+        sendResponse({ ok: true, ignoredBypassDomains: list });
         return;
       }
 
