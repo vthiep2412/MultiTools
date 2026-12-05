@@ -1,5 +1,6 @@
 import {
   FINGERPRINT_OPTION_META,
+  getExtensionVersion,
   getState,
   normalizeDomainEntry,
   resolveFingerprintOptions,
@@ -795,6 +796,9 @@ async function syncQolGuards(qol) {
   const flagFiles = [];
   if (qol?.blockCtrlSSave) {
     flagFiles.push('content/qol-flags/block-ctrl-s.js');
+  }
+  if (qol?.blockCtrlDFavorite) {
+    flagFiles.push('content/qol-flags/block-ctrl-d.js');
   }
   if (qol?.blockMouseSideNav) {
     flagFiles.push('content/qol-flags/block-mouse-side-nav.js');
@@ -1812,7 +1816,13 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
+  const version = getExtensionVersion();
+  const versionRecord = { extensionVersion: version };
+  if (details?.reason === 'update' && details.previousVersion) {
+    versionRecord.previousExtensionVersion = details.previousVersion;
+  }
+  chrome.storage.local.set(versionRecord).catch(() => {});
   enqueueQolSync();
   enqueueProtectionSync();
   enqueueBingAutomationSync();

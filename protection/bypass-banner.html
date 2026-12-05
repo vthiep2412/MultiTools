@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Blocked Page Bypass — Multitools</title>
+  <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="bypass-banner.css">
+</head>
+<body>
+  <main class="bypass-shell">
+    <section class="bypass-card" role="alertdialog" aria-labelledby="bypassTitle" aria-describedby="bypassDesc">
+      <div class="extension-banner">
+        <img class="extension-icon" src="../icons/icon.svg" alt="MultiTools icon">
+        <span class="extension-name">Multitools Auto Bypass</span>
+      </div>
+
+      <div class="title-row">
+        <span class="notice-badge" aria-hidden="true">!</span>
+        <div>
+          <h1 id="bypassTitle">Page Failed to Load</h1>
+          <p id="bypassDesc">The browser reported a connection or server block while opening this page. You can open it in RemovePaywall or ignore this site for the session.</p>
+        </div>
+      </div>
+
+      <div id="errorPill" class="error-pill" hidden></div>
+
+      <div class="url-box">
+        <div class="url-label">Blocked URL</div>
+        <div id="targetUrlValue" class="url-value mono"></div>
+      </div>
+
+      <div class="action-row">
+        <button id="openBypassBtn" class="btn btn-primary" type="button">Open in RemovePaywall</button>
+        <button id="ignoreRetryBtn" class="btn btn-secondary" type="button">Ignore Site &amp; Retry</button>
+        <button id="closeTabBtn" class="btn btn-secondary" type="button">Close Tab</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="bypass-banner.js"></script>
+</body>
+</html>

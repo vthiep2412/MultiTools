@@ -3,7 +3,8 @@ import {
   getState,
   initThemeController,
   normalizeDomainEntry,
-  setThemeToggleContent
+  setThemeToggleContent,
+  syncRangeFill
 } from '../shared/tools-registry.js';
 
 const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -120,7 +121,7 @@ function createAudioEditorControls(tabInfo, {
   sliderWrap.className = 'slider-wrap';
 
   const slider = document.createElement('input');
-  slider.className = 'volume-slider';
+  slider.className = 'volume-slider mt-range';
   slider.type = 'range';
   slider.min = '0';
   slider.max = '200';
@@ -185,6 +186,7 @@ function createAudioEditorControls(tabInfo, {
 
   const syncVisuals = () => {
     slider.value = String(currentVolume);
+    syncRangeFill(slider);
     hint.textContent = getLevelHint(currentVolume, currentMono);
 
     badgeBtn.textContent = formatVolumeText(currentVolume, currentMono);

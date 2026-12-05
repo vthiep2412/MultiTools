@@ -2,6 +2,24 @@
  * Shared tool definitions, state normalization, storage access, and theme sync.
  */
 
+export const APP_META = {
+  name: 'MultiTools',
+  author: 'vthiep2412',
+  authorUrl: 'https://github.com/vthiep2412',
+  license: 'Apache-2.0',
+  repoUrl: 'https://github.com/vthiep2412/MultiTools',
+  fallbackVersion: '1.0.0'
+};
+
+export function getExtensionVersion() {
+  try {
+    const version = chrome?.runtime?.getManifest?.()?.version;
+    return version || APP_META.fallbackVersion;
+  } catch {
+    return APP_META.fallbackVersion;
+  }
+}
+
 export const TOOLS = [
   {
     id: 'sound-control',
@@ -214,6 +232,7 @@ export const DEFAULT_STATE = {
     tabDebugFreezeMenu: false,
     tabFreezeMenu: false,
     blockCtrlSSave: false,
+    blockCtrlDFavorite: false,
     blockMouseSideNav: false,
     autoBypassBlocked: false,
     youtubeShortControl: false,
@@ -252,6 +271,7 @@ export const DEFAULT_STATE = {
     protectionAllowlist: [],
     allowedFormTargets: []
   },
+  showExperimental: false,
   theme: 'dark'
 };
 
@@ -339,6 +359,7 @@ export function normalizeState(raw = {}) {
       tabDebugFreezeMenu: Boolean(rawQol.tabDebugFreezeMenu),
       tabFreezeMenu: Boolean(rawQol.tabFreezeMenu),
       blockCtrlSSave: Boolean(rawQol.blockCtrlSSave),
+      blockCtrlDFavorite: Boolean(rawQol.blockCtrlDFavorite),
       blockMouseSideNav: Boolean(rawQol.blockMouseSideNav),
       autoBypassBlocked: Boolean(rawQol.autoBypassBlocked),
       youtubeShortControl: Boolean(rawQol.youtubeShortControl),
@@ -409,6 +430,7 @@ export function normalizeState(raw = {}) {
       protectionAllowlist: normalizeDomainList(rawProtection.protectionAllowlist),
       allowedFormTargets: normalizeFormTargets(rawProtection.allowedFormTargets)
     },
+    showExperimental: Boolean(raw.showExperimental),
     theme
   };
 }
@@ -420,6 +442,7 @@ export async function getState() {
     'qol',
     'automation',
     'protection',
+    'showExperimental',
     'theme'
   ]);
   return normalizeState(raw);
@@ -528,4 +551,16 @@ export async function initThemeController(toggleButton, onUpdate) {
     currentTheme = applyTheme(changes.theme.newValue);
     if (onUpdate) onUpdate(currentTheme);
   });
+}
+
+/**
+ * Syncs the CSS fill percentage variable for custom single-thumb range sliders.
+ */
+export function syncRangeFill(slider) {
+  if (!slider) return;
+  const min = Number(slider.min || 0);
+  const max = Number(slider.max || 100);
+  const val = Number(slider.value || 0);
+  const pct = max > min ? Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100)) : 0;
+  slider.style.setProperty('--range-pct', `${pct}%`);
 }

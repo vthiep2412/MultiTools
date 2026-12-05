@@ -317,14 +317,6 @@ button.state-pill:hover {
 
 .volume-slider {
   width: 100%;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.volume-slider:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .slider-scale {

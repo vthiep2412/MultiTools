@@ -21,6 +21,7 @@
           <button class="nav-item" type="button" data-tab="qol">QOL</button>
           <button class="nav-item" type="button" data-tab="automation">Automation</button>
           <button class="nav-item" type="button" data-tab="protection">Protection</button>
+          <button class="nav-item" type="button" data-tab="about">About</button>
         </nav>
       </div>
       <div class="sidebar-bottom">
@@ -70,9 +71,12 @@
             </span>
           </label>
 
-          <label class="qol-card" for="tabDebugFreezeToggle">
+          <label class="qol-card" for="tabDebugFreezeToggle" data-experimental="true" hidden>
             <div class="qol-info">
-              <div class="qol-title">Tab Freeze</div>
+              <div class="qol-title-row">
+                <span class="qol-title">Tab Freeze</span>
+                <span class="experimental-badge">Experimental</span>
+              </div>
               <div class="qol-desc">Enable Freeze This Tab in the browser tab right-click menu to pause background scripts and save CPU without reloading (does not reduce RAM usage).</div>
               <div id="tabDebugFreezeNotice" class="qol-notice" hidden></div>
             </div>
@@ -94,28 +98,6 @@
             </span>
           </label>
 
-          <label class="qol-card" for="blockCtrlSSaveToggle">
-            <div class="qol-info">
-              <div class="qol-title">Block Ctrl+S Save Dialog</div>
-              <div class="qol-desc">Prevent Ctrl+S / Cmd+S from opening the browser "Save Page As" dialog across all sites and frames, while letting web apps keep their own Ctrl+S shortcuts.</div>
-            </div>
-            <span class="switch">
-              <input id="blockCtrlSSaveToggle" type="checkbox">
-              <span class="slider"></span>
-            </span>
-          </label>
-
-          <label class="qol-card" for="blockMouseSideNavToggle">
-            <div class="qol-info">
-              <div class="qol-title">Disable Mouse Side-Button Navigation</div>
-              <div class="qol-desc">Block browser Back and Forward navigation triggered by mouse side buttons on web pages so you can use side buttons freely without accidental page changes.</div>
-            </div>
-            <span class="switch">
-              <input id="blockMouseSideNavToggle" type="checkbox">
-              <span class="slider"></span>
-            </span>
-          </label>
-
           <label class="qol-card" for="autoBypassBlockedToggle">
             <div class="qol-info">
               <div class="qol-title">Auto Bypass Blocked Page</div>
@@ -130,7 +112,48 @@
 
         <div class="protection-section">
           <div class="section-title-row">
-            <h2>Youtube</h2>
+            <h2>Block Default HotKey</h2>
+          </div>
+
+          <div class="qol-list">
+            <label class="qol-card" for="blockCtrlSSaveToggle">
+              <div class="qol-info">
+                <div class="qol-title">Block Ctrl+S Save Dialog</div>
+                <div class="qol-desc">Prevent Ctrl+S / Cmd+S from opening the browser "Save Page As" dialog across all sites and frames, while letting web apps keep their own Ctrl+S shortcuts.</div>
+              </div>
+              <span class="switch">
+                <input id="blockCtrlSSaveToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="blockCtrlDFavoriteToggle">
+              <div class="qol-info">
+                <div class="qol-title">Block Ctrl+D Favorite Dialog</div>
+                <div class="qol-desc">Prevent Ctrl+D / Cmd+D from opening the browser bookmark / favorite dialog across all sites and frames, while letting web apps keep their own Ctrl+D shortcuts.</div>
+              </div>
+              <span class="switch">
+                <input id="blockCtrlDFavoriteToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="qol-card" for="blockMouseSideNavToggle">
+              <div class="qol-info">
+                <div class="qol-title">Disable Mouse Side-Button Navigation</div>
+                <div class="qol-desc">Block browser Back and Forward navigation triggered by mouse side buttons on web pages so you can use side buttons freely without accidental page changes.</div>
+              </div>
+              <span class="switch">
+                <input id="blockMouseSideNavToggle" type="checkbox">
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="protection-section">
+          <div class="section-title-row">
+            <h2>YouTube</h2>
           </div>
 
           <div class="qol-list">
@@ -145,9 +168,12 @@
               </span>
             </label>
 
-            <label class="qol-card" for="youtubeVideoControlToggle">
+            <label class="qol-card" for="youtubeVideoControlToggle" data-experimental="true" hidden>
               <div class="qol-info">
-                <div class="qol-title">Extend Video Control (beta)</div>
+                <div class="qol-title-row">
+                  <span class="qol-title">Extend Video Control</span>
+                  <span class="experimental-badge">Experimental</span>
+                </div>
                 <div class="qol-desc">Seek ±5s with A / D or Left / Right arrows and step frames with , / . on YouTube watch pages.</div>
               </div>
               <span class="switch">
@@ -209,7 +235,7 @@
                   </div>
                   <span id="bingMaxSearchesValue" class="count-pill">32</span>
                 </div>
-                <input id="bingMaxSearchesSlider" class="range-slider-single" type="range" min="3" max="50" step="1" value="32" aria-label="Max Searches">
+                <input id="bingMaxSearchesSlider" class="range-slider-single mt-range" type="range" min="3" max="50" step="1" value="32" aria-label="Max Searches">
               </div>
 
               <div class="protection-card">
@@ -496,6 +522,93 @@
               <button id="clearFormTargetsBtn" type="button" class="row-btn danger">Clear Allowed Form Targets</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section id="tab-about" class="tab-panel" hidden>
+        <div class="about-stage">
+          <div class="about-emblem">
+            <button id="aboutIconBtn" class="about-icon-btn" type="button" aria-label="MultiTools">
+              <svg class="about-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="84" height="84" aria-hidden="true">
+                <defs>
+                  <path id="ee-g2-squircle" d="M 160 0 L 352 0 C 396 0 441 0 476.5 35.5 C 512 71 512 116 512 160 L 512 352 C 512 396 512 441 476.5 476.5 C 441 512 396 512 352 512 L 160 512 C 116 512 71 512 35.5 476.5 C 0 441 0 396 0 352 L 0 160 C 0 116 0 71 35.5 35.5 C 71 0 116 0 160 0 Z"></path>
+                  <g id="ee-tool-wrench-def" transform="rotate(-40 256 256)">
+                    <path d="M 238 162 L 238 156 C 216 149 206 132 209 109 C 211 96 218 87 227 84 C 232 82 238 86 238 92 L 238 122 C 238 131 245 137 256 137 C 267 137 274 131 274 122 L 274 92 C 274 86 280 82 285 84 C 294 87 301 96 303 109 C 306 132 296 149 274 156 L 274 162 Z"></path>
+                    <rect x="238" y="152" width="36" height="212"></rect>
+                    <path fill-rule="evenodd" d="M 256 354 A 38 38 0 1 0 256 430 A 38 38 0 1 0 256 354 Z M 256 376 A 16 16 0 1 1 256 408 A 16 16 0 1 1 256 376 Z"></path>
+                  </g>
+                  <g id="ee-tool-crowbar-def" transform="rotate(40 256 256)">
+                    <path d="M 206 412 L 226 424 C 242 408 272 388 272 360 L 272 154 C 272 132 278 122 287 122 C 296 122 302 134 305 156 L 315 140 L 328 154 C 323 112 307 86 283 86 C 256 86 240 112 240 156 L 240 356 C 240 378 227 395 206 412 Z"></path>
+                  </g>
+                  <g id="ee-tool-screwdriver-def">
+                    <path d="M 243 82 H 269 C 271 82 273 84 273 86 L 275 106 L 266 126 V 252 H 246 V 126 L 237 106 L 239 86 C 239 84 241 82 243 82 Z"></path>
+                    <rect x="234" y="250" width="44" height="16" rx="8"></rect>
+                    <path fill-rule="evenodd" d="M 234 268 H 278 L 290 296 L 285 348 L 290 394 C 292 416 278 430 256 430 C 234 430 220 416 222 394 L 227 348 L 222 296 Z M 243 300 C 240.8 300 239 301.8 239 304 V 394 C 239 396.2 240.8 398 243 398 C 245.2 398 247 396.2 247 394 V 304 C 247 301.8 245.2 300 243 300 Z M 269 300 C 266.8 300 265 301.8 265 304 V 394 C 265 396.2 266.8 398 269 398 C 271.2 398 273 396.2 273 394 V 304 C 273 301.8 271.2 300 269 300 Z"></path>
+                  </g>
+                  <mask id="ee-mask-behind-screwdriver">
+                    <rect x="0" y="0" width="512" height="512" fill="white"></rect>
+                    <use href="#ee-tool-screwdriver-def" fill="black" stroke="black" stroke-width="22" stroke-linejoin="round"></use>
+                  </mask>
+                  <mask id="ee-mask-behind-crowbar">
+                    <rect x="0" y="0" width="512" height="512" fill="white"></rect>
+                    <use href="#ee-tool-crowbar-def" fill="black" stroke="black" stroke-width="18" stroke-linejoin="round"></use>
+                  </mask>
+                </defs>
+                <use href="#ee-g2-squircle" fill="#2B72E8"></use>
+                <g fill="#FFFFFF">
+                  <g data-ee-back-group mask="url(#ee-mask-behind-screwdriver)">
+                    <use data-ee-tool="wrench" href="#ee-tool-wrench-def" mask="url(#ee-mask-behind-crowbar)"></use>
+                    <use data-ee-tool="crowbar" href="#ee-tool-crowbar-def"></use>
+                  </g>
+                  <use data-ee-tool="screwdriver" href="#ee-tool-screwdriver-def"></use>
+                </g>
+              </svg>
+            </button>
+          </div>
+
+          <div class="about-identity">
+            <div class="about-name-row">
+              <h1 id="aboutAppName">MultiTools</h1>
+              <span id="aboutVersionBadge" class="about-version">v1.0.0</span>
+            </div>
+            <p class="about-byline">by <a id="aboutAuthor" href="https://github.com/vthiep2412" target="_blank" rel="noopener noreferrer">vthiep2412</a></p>
+          </div>
+
+          <div class="about-actions">
+            <a id="aboutGithubBtn" class="about-link-btn primary" href="https://github.com/vthiep2412/MultiTools" target="_blank" rel="noopener noreferrer">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"></path>
+              </svg>
+              <span>GitHub</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17L17 7"></path>
+                <path d="M7 7h10v10"></path>
+              </svg>
+            </a>
+
+            <a id="aboutLicenseLink" class="about-link-btn" href="license.html" target="_blank" rel="noopener noreferrer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <path d="M14 2v6h6"></path>
+                <path d="M16 13H8"></path>
+                <path d="M16 17H8"></path>
+              </svg>
+              <span id="aboutLicenseLabel">Apache-2.0 License</span>
+            </a>
+          </div>
+
+          <div class="about-divider" aria-hidden="true"></div>
+
+          <label class="about-exp-card" for="showExperimentalToggle">
+            <div class="about-exp-copy">
+              <span class="qol-title">Show Experimental Stuff</span>
+              <span class="qol-desc">Reveal unfinished or experimental switches in Settings.</span>
+            </div>
+            <span class="switch">
+              <input id="showExperimentalToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
         </div>
       </section>
     </main>

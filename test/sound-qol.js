@@ -4,6 +4,7 @@
   let gain = null;
   const audioStatus = document.getElementById('audioStatus');
   const ctrlSLog = document.getElementById('ctrlSLog');
+  const ctrlDLog = document.getElementById('ctrlDLog');
   const mouseNavLog = document.getElementById('mouseNavLog');
 
   document.getElementById('playToneBtn')?.addEventListener('click', () => {
@@ -36,6 +37,9 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       ctrlSLog.textContent = `Keydown observed: defaultPrevented=${e.defaultPrevented} at ${new Date().toLocaleTimeString()}`;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      ctrlDLog.textContent = `Keydown observed: defaultPrevented=${e.defaultPrevented} at ${new Date().toLocaleTimeString()}`;
+    }
   });
 
   document.getElementById('pushHistoryBtn')?.addEventListener('click', () => {
@@ -67,6 +71,18 @@
     window.dispatchEvent(ctrlSEv);
     ctrlSLog.textContent = `Auto probe: Ctrl+S defaultPrevented=${ctrlSEv.defaultPrevented}`;
     window.MTTest.setStatus('ctrl-s', ctrlSEv.defaultPrevented ? 'pass' : 'fail');
+
+    // 4. Block Ctrl+D (synthetic keydown probe)
+    const ctrlDEv = new KeyboardEvent('keydown', {
+      key: 'd',
+      code: 'KeyD',
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true
+    });
+    window.dispatchEvent(ctrlDEv);
+    ctrlDLog.textContent = `Auto probe: Ctrl+D defaultPrevented=${ctrlDEv.defaultPrevented}`;
+    window.MTTest.setStatus('ctrl-d', ctrlDEv.defaultPrevented ? 'pass' : 'fail');
 
     // 4. Block Mouse Side Nav (synthetic mousedown/mouseup button 3 & 4)
     const btn3Ev = new MouseEvent('mousedown', { button: 3, cancelable: true, bubbles: true });

@@ -1,13 +1,17 @@
+import { initAboutEasterEgg } from './about-easter-egg.js';
 import {
+  APP_META,
   FINGERPRINT_OPTION_META,
   FINGERPRINT_PRESETS,
   TOOL_BY_ID,
+  getExtensionVersion,
   getState,
   initThemeController,
   normalizeDomainEntry,
   resolveFingerprintOptions,
   saveState,
-  setThemeToggleContent
+  setThemeToggleContent,
+  syncRangeFill
 } from '../shared/tools-registry.js';
 
 const navButtons = Array.from(document.querySelectorAll('.nav-item'));
@@ -15,7 +19,8 @@ const tabPanels = {
   arrange: document.getElementById('tab-arrange'),
   qol: document.getElementById('tab-qol'),
   automation: document.getElementById('tab-automation'),
-  protection: document.getElementById('tab-protection')
+  protection: document.getElementById('tab-protection'),
+  about: document.getElementById('tab-about')
 };
 
 const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -28,6 +33,7 @@ const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
 const tabDebugFreezeToggle = document.getElementById('tabDebugFreezeToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
 const blockCtrlSSaveToggle = document.getElementById('blockCtrlSSaveToggle');
+const blockCtrlDFavoriteToggle = document.getElementById('blockCtrlDFavoriteToggle');
 const blockMouseSideNavToggle = document.getElementById('blockMouseSideNavToggle');
 const autoBypassBlockedToggle = document.getElementById('autoBypassBlockedToggle');
 const youtubeShortControlToggle = document.getElementById('youtubeShortControlToggle');
@@ -85,6 +91,15 @@ const bingOpenRandomLinkToggle = document.getElementById('bingOpenRandomLinkTogg
 const bingAutoEarnPageToggle = document.getElementById('bingAutoEarnPageToggle');
 const bingAutoCloseToggle = document.getElementById('bingAutoCloseToggle');
 const bingOpenPointBreakdownToggle = document.getElementById('bingOpenPointBreakdownToggle');
+
+const showExperimentalToggle = document.getElementById('showExperimentalToggle');
+const experimentalItems = Array.from(document.querySelectorAll('[data-experimental="true"]'));
+const aboutAppName = document.getElementById('aboutAppName');
+const aboutVersionBadge = document.getElementById('aboutVersionBadge');
+const aboutAuthor = document.getElementById('aboutAuthor');
+const aboutGithubBtn = document.getElementById('aboutGithubBtn');
+const aboutLicenseLabel = document.getElementById('aboutLicenseLabel');
+const aboutIconBtn = document.getElementById('aboutIconBtn');
 
 let currentState = null;
 let draggedToolId = null;
@@ -495,6 +510,7 @@ function renderQolSwitches() {
   tabDebugFreezeToggle.checked = currentState.qol.tabDebugFreezeMenu;
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
   blockCtrlSSaveToggle.checked = currentState.qol.blockCtrlSSave;
+  blockCtrlDFavoriteToggle.checked = currentState.qol.blockCtrlDFavorite;
   blockMouseSideNavToggle.checked = currentState.qol.blockMouseSideNav;
   autoBypassBlockedToggle.checked = currentState.qol.autoBypassBlocked;
   youtubeShortControlToggle.checked = currentState.qol.youtubeShortControl;
@@ -513,6 +529,26 @@ function renderQolSwitches() {
   renderFingerprintControls();
   renderExtraAntiTracking();
   renderAllowlist();
+  renderExperimentalControls();
+}
+
+function renderAboutInfo() {
+  const version = getExtensionVersion();
+  aboutAppName.textContent = APP_META.name;
+  aboutVersionBadge.textContent = `v${version}`;
+  aboutAuthor.textContent = APP_META.author;
+  aboutAuthor.href = APP_META.authorUrl;
+  aboutGithubBtn.href = APP_META.repoUrl;
+  aboutLicenseLabel.textContent = `${APP_META.license} License`;
+}
+
+function renderExperimentalControls() {
+  if (!currentState) return;
+  const show = Boolean(currentState.showExperimental);
+  showExperimentalToggle.checked = show;
+  for (const item of experimentalItems) {
+    item.hidden = !show;
+  }
 }
 
 async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
@@ -552,6 +588,10 @@ spotifyToggle.addEventListener('change', () => {
 
 blockCtrlSSaveToggle.addEventListener('change', () => {
   saveQolAndSync({ blockCtrlSSave: blockCtrlSSaveToggle.checked });
+});
+
+blockCtrlDFavoriteToggle.addEventListener('change', () => {
+  saveQolAndSync({ blockCtrlDFavorite: blockCtrlDFavoriteToggle.checked });
 });
 
 blockMouseSideNavToggle.addEventListener('change', () => {
@@ -835,6 +875,7 @@ function renderAutomationSettings() {
   const maxSearches = Number(bing.maxSearches ?? 32);
   bingMaxSearchesSlider.value = String(maxSearches);
   bingMaxSearchesValue.textContent = String(maxSearches);
+  syncRangeFill(bingMaxSearchesSlider);
 
   const timeoutMin = Number(bing.timeoutMin ?? 12);
   const timeoutMax = Number(bing.timeoutMax ?? 25);
@@ -864,6 +905,7 @@ bingAutoScheduleTime.addEventListener('change', () => {
 
 bingMaxSearchesSlider.addEventListener('input', () => {
   bingMaxSearchesValue.textContent = bingMaxSearchesSlider.value;
+  syncRangeFill(bingMaxSearchesSlider);
 });
 bingMaxSearchesSlider.addEventListener('change', () => {
   saveBingAutomation({ maxSearches: Number(bingMaxSearchesSlider.value) });
@@ -912,7 +954,16 @@ bingOpenPointBreakdownToggle.addEventListener('change', () => {
   saveBingAutomation({ openPointBreakdown: bingOpenPointBreakdownToggle.checked });
 });
 
+showExperimentalToggle.addEventListener('change', async () => {
+  currentState = await saveState({
+    showExperimental: showExperimentalToggle.checked
+  });
+  renderExperimentalControls();
+});
+
 async function init() {
+  initAboutEasterEgg({ iconBtn: aboutIconBtn, aboutTab: tabPanels.about });
+  renderAboutInfo();
   currentState = await getState();
   renderArrangeLists();
   renderQolSwitches();
@@ -926,7 +977,8 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
     changes.availableTools ||
     changes.qol ||
     changes.automation ||
-    changes.protection
+    changes.protection ||
+    changes.showExperimental
   ) {
     currentState = await getState();
     renderArrangeLists();
