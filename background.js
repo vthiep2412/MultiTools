@@ -1863,7 +1863,11 @@ async function ensureUpdateCheckAlarm() {
 }
 
 async function runUpdateCheck({ force = false } = {}) {
-  if (updateCheckInFlight) return updateCheckInFlight;
+  if (updateCheckInFlight) {
+    if (!force) return updateCheckInFlight;
+    const existing = await updateCheckInFlight;
+    if (!existing?.cached) return existing;
+  }
 
   const task = (async () => {
     const currentVersion = getExtensionVersion();
@@ -1959,7 +1963,7 @@ chrome.runtime.onStartup.addListener(() => {
   updateActionBadge();
 });
 
-chrome.notifications.onClicked.addListener((notificationId) => {
+chrome.notifications?.onClicked?.addListener((notificationId) => {
   if (notificationId !== UPDATE_NOTIFICATION_ID) return;
   chrome.notifications.clear(notificationId).catch(() => {});
   chrome.tabs.create({ url: chrome.runtime.getURL('settings/settings.html#about') }).catch(() => {});
@@ -2148,7 +2152,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
       if (!localData.bingAutomationRuntime?.running || !state.automation?.bing?.enabled) return;
 
       const currentTab = await chrome.tabs.get(tabId).catch(() => null);
-      const currentUrl = changeInfo.url || currentTab?.pendingUrl || currentTab?.url || '';
+      if (!currentTab) return;
+      const currentUrl = currentTab.pendingUrl || currentTab.url || changeInfo.url || '';
       if (isBrowserInternalTabUrl(currentUrl)) {
         clearBingChildTimer(tabId);
         await saveBingAutomationTabs({

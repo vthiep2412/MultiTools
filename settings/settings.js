@@ -1244,7 +1244,8 @@ function buildUpdateInstructions(kind) {
     steps: [
       ['Extract ', RELEASE_ZIP_FILENAME, ' into your Multitools folder and replace the existing files.'],
       ['Open ', 'chrome://extensions', ' with Developer mode enabled.'],
-      ['Click Reload on Multitools (or Load unpacked if switching from another install). Your settings stay intact.']
+      ['Click Reload on Multitools (for an existing keyed install).'],
+      ['If switching from another install type or unkeyed build, export a Settings backup first, remove the old copy, then Load unpacked.']
     ]
   };
 }
@@ -1538,7 +1539,7 @@ function openUpdateModal(state) {
   };
 
   const close = () => {
-    chrome.downloads.onChanged.removeListener(handleDownloadChanged);
+    chrome.downloads?.onChanged?.removeListener(handleDownloadChanged);
     document.removeEventListener('keydown', handleKeyDown);
     backdrop.remove();
     if (previousFocus && previousFocus.isConnected) {
@@ -1546,7 +1547,7 @@ function openUpdateModal(state) {
     }
   };
 
-  chrome.downloads.onChanged.addListener(handleDownloadChanged);
+  chrome.downloads?.onChanged?.addListener(handleDownloadChanged);
   document.addEventListener('keydown', handleKeyDown);
   closeBtn.addEventListener('click', close);
   backdrop.addEventListener('click', (event) => {

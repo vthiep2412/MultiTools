@@ -104,6 +104,16 @@ function main() {
     throw new Error(`Signing key not found: ${pemPath}`);
   }
 
+  const normalizedPem = path.resolve(pemPath);
+  const packedRoots = [...RUNTIME_FILES, ...RUNTIME_DIRS].map((entry) => path.resolve(ROOT_DIR, entry));
+  const isInsidePackedRoot = packedRoots.some((root) => {
+    const rel = path.relative(root, normalizedPem);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  });
+  if (isInsidePackedRoot) {
+    throw new Error(`Signing key must be stored outside packaged runtime directories: ${pemPath}`);
+  }
+
   const privateKeyPem = fs.readFileSync(pemPath, 'utf8');
   const publicKeyDer = crypto
     .createPublicKey(crypto.createPrivateKey(privateKeyPem))

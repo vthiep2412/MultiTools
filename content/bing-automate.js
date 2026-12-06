@@ -456,7 +456,8 @@
           const href = parseRewardUrl(el);
           if (!href || clickedUrls.has(href) || seenUrls.has(href)) return;
           const cardContainer = container !== null ? container : findCardContainer(el);
-          if (isCompletedCard(el) || (cardContainer && isCompletedCard(cardContainer))) return;
+          const completionHost = cardContainer || el.closest?.('.ds-card-sec, mee-card');
+          if (isCompletedCard(el) || (completionHost && isCompletedCard(completionHost))) return;
           seen.add(el);
           seenUrls.add(href);
           result.push(el);
