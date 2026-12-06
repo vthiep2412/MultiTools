@@ -2,6 +2,3 @@
 
 - whole app reduce the showing to the website, basically be more stealth
 
-- add auto check update
-
-- add export and import settings

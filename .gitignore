@@ -1,0 +1,8 @@
+# Private signing keys must never be committed
+*.pem
+*.key
+
+# Local environment & dependencies
+.env
+.env.*
+node_modules/

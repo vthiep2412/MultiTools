@@ -233,7 +233,8 @@
   }
 
   function wrapPostMessage(nativeFn) {
-    return maskAsNative(function postMessage(message, targetOriginOrOptions, transfer) {
+    return maskAsNative(function postMessage(message, targetOriginOrOptions) {
+      const args = Array.from(arguments);
       const mode = flags.postMessageMode;
       const targetOrigin =
         typeof targetOriginOrOptions === 'string'
@@ -245,7 +246,9 @@
           const result = redactTokensInValue(message);
           if (result.changed) {
             if (mode === 'silent') {
-              return nativeFn.call(this, result.value, targetOriginOrOptions, transfer);
+              const redactedArgs = args.slice();
+              redactedArgs[0] = result.value;
+              return nativeFn.apply(this, redactedArgs);
             }
             const targetWin = this;
             requestUserDecision({
@@ -253,7 +256,7 @@
               preview: result.preview
             }).then((allow) => {
               if (allow) {
-                nativeFn.call(targetWin, message, targetOriginOrOptions, transfer);
+                nativeFn.apply(targetWin, args);
               }
             });
             return;
@@ -263,7 +266,7 @@
         }
       }
 
-      return nativeFn.call(this, message, targetOriginOrOptions, transfer);
+      return nativeFn.apply(this, args);
     }, 'postMessage');
   }
 

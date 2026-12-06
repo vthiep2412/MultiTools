@@ -7,16 +7,28 @@ export const APP_META = {
   author: 'vthiep2412',
   authorUrl: 'https://github.com/vthiep2412',
   license: 'Apache-2.0',
-  repoUrl: 'https://github.com/vthiep2412/MultiTools',
-  fallbackVersion: '1.0.0'
+  repoUrl: 'https://github.com/vthiep2412/MultiTools'
 };
 
 export function getExtensionVersion() {
   try {
-    const version = chrome?.runtime?.getManifest?.()?.version;
-    return version || APP_META.fallbackVersion;
+    return chrome?.runtime?.getManifest?.()?.version || '';
   } catch {
-    return APP_META.fallbackVersion;
+    return '';
+  }
+}
+
+export async function fetchManifestVersion() {
+  const syncVersion = getExtensionVersion();
+  if (syncVersion) return syncVersion;
+  try {
+    const manifestUrl = chrome?.runtime?.getURL?.('manifest.json') || '../manifest.json';
+    const res = await fetch(manifestUrl);
+    if (!res.ok) return '';
+    const manifest = await res.json();
+    return typeof manifest?.version === 'string' ? manifest.version.trim() : '';
+  } catch {
+    return '';
   }
 }
 
@@ -249,7 +261,13 @@ export const DEFAULT_STATE = {
       openRandomLink: true,
       autoBingEarnPage: true,
       autoCloseWhenDone: true,
-      openPointBreakdown: false
+      openPointBreakdown: false,
+      randomRestEnabled: false,
+      restMinutesMin: 5,
+      restMinutesMax: 10,
+      restCountMin: 1,
+      restCountMax: 2,
+      restClickLinks: true
     }
   },
   protection: {
@@ -284,7 +302,9 @@ export const NON_SETTINGS_STORAGE_KEYS = new Set([
   'bingAutomationRuntime',
   'bingAutomationMeta',
   'extensionVersion',
-  'previousExtensionVersion'
+  'previousExtensionVersion',
+  'updateCheckState',
+  'notifiedUpdateVersion'
 ]);
 
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -390,6 +410,16 @@ export function normalizeState(raw = {}) {
   if (timeoutMin > timeoutMax) {
     [timeoutMin, timeoutMax] = [timeoutMax, timeoutMin];
   }
+  let restMinutesMin = clampInt(rawBing.restMinutesMin, 1, 15, 5);
+  let restMinutesMax = clampInt(rawBing.restMinutesMax, 1, 15, 10);
+  if (restMinutesMin > restMinutesMax) {
+    [restMinutesMin, restMinutesMax] = [restMinutesMax, restMinutesMin];
+  }
+  let restCountMin = clampInt(rawBing.restCountMin, 1, 4, 1);
+  let restCountMax = clampInt(rawBing.restCountMax, 1, 4, 2);
+  if (restCountMin > restCountMax) {
+    [restCountMin, restCountMax] = [restCountMax, restCountMin];
+  }
   const scheduleTime =
     typeof rawBing.scheduleTime === 'string' &&
     /^([01]\d|2[0-3]):[0-5]\d$/.test(rawBing.scheduleTime)
@@ -433,7 +463,14 @@ export function normalizeState(raw = {}) {
       rawBing.autoBingEarnPage === undefined ? true : Boolean(rawBing.autoBingEarnPage),
     autoCloseWhenDone:
       rawBing.autoCloseWhenDone === undefined ? true : Boolean(rawBing.autoCloseWhenDone),
-    openPointBreakdown: Boolean(rawBing.openPointBreakdown)
+    openPointBreakdown: Boolean(rawBing.openPointBreakdown),
+    randomRestEnabled: Boolean(rawBing.randomRestEnabled),
+    restMinutesMin,
+    restMinutesMax,
+    restCountMin,
+    restCountMax,
+    restClickLinks:
+      rawBing.restClickLinks === undefined ? true : Boolean(rawBing.restClickLinks)
   });
 
   const protection = deepMergePlainObjects(DEFAULT_STATE.protection, rawProtection);

@@ -52,23 +52,106 @@
     return `https://www.bing.com/search?pglt=419&FORM=U523MF&PC=U523&q=${encodeURI(searchTerm)}&FORM=ANNTA1&qs=ds`;
   }
 
+  function jitterMs(baseMs, spreadMs = 200) {
+    const delta = Math.floor(Math.random() * (spreadMs * 2 + 1)) - spreadMs;
+    return Math.max(0, baseMs + delta);
+  }
+
   function getRandomTimeoutMs(config) {
     const min = Number(config.timeoutMin ?? 12);
     const max = Number(config.timeoutMax ?? 25);
+    if (max <= min) return jitterMs(Math.max(1000, min * 1000), 200);
     return Math.floor(Math.random() * (max - min) * 1000) + min * 1000;
+  }
+
+  function buildRestCheckpoints(totalRemaining, config) {
+    if (!config.randomRestEnabled || totalRemaining < 3) return [];
+    const minCount = Math.max(1, Math.min(4, Number(config.restCountMin ?? 1)));
+    const maxCount = Math.max(minCount, Math.min(4, Number(config.restCountMax ?? 2)));
+    const desired = Math.floor(Math.random() * (maxCount - minCount + 1)) + minCount;
+    const count = Math.min(desired, Math.max(0, Math.floor((totalRemaining - 1) / 2)));
+    if (count <= 0) return [];
+
+    const low = 2;
+    const high = totalRemaining - 1;
+    const span = high - low + 1;
+    const checkpoints = [];
+    for (let i = 0; i < count; i += 1) {
+      const segStart = low + Math.floor((i * span) / count);
+      const segEnd = Math.max(segStart, low + Math.floor(((i + 1) * span) / count) - 1);
+      const pick = segStart + Math.floor(Math.random() * (segEnd - segStart + 1));
+      checkpoints.push(pick);
+    }
+    return checkpoints;
+  }
+
+  function getRandomRestDurationMs(config) {
+    const minMins = Math.max(1, Math.min(15, Number(config.restMinutesMin ?? 5)));
+    const maxMins = Math.max(minMins, Math.min(15, Number(config.restMinutesMax ?? 10)));
+    const minMs = minMins * 60000;
+    const maxMs = maxMins * 60000;
+    if (maxMs <= minMs) return Math.max(10000, jitterMs(minMs, 15000));
+    return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+  }
+
+  function openRandomSearchLinkInIframe(isMobile, frameName = 'randLinkFrame', usedLinks = null) {
+    try {
+      let searchLinks = isMobile
+        ? document.querySelectorAll('.b_algoheader > a')
+        : document.querySelectorAll('li.b_algo h2 a');
+
+      const excludeDomains = ['britannica.com', 'sunshineseeker.com'];
+      searchLinks = Array.from(searchLinks).filter((link) => {
+        const metaText =
+          link.closest('.b_algo')?.querySelector('.b_tpcn div.tpmeta')?.innerText || '';
+        return !excludeDomains.some((domain) => metaText.includes(domain));
+      });
+
+      if (usedLinks && searchLinks.length > 0) {
+        const unused = searchLinks.filter((link) => !usedLinks.has(link.href));
+        if (unused.length > 0) searchLinks = unused;
+      }
+
+      if (searchLinks.length === 0) return false;
+      const randLink = searchLinks[Math.floor(Math.random() * searchLinks.length)];
+      if (usedLinks && randLink.href) usedLinks.add(randLink.href);
+
+      let iframe = document.querySelector(`iframe[name="${frameName}"]`);
+      if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.name = frameName;
+        iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+        iframe.style.width = '100%';
+        iframe.style.height = '600px';
+        randLink.parentElement.appendChild(iframe);
+      }
+      randLink.target = frameName;
+      randLink.click();
+      return true;
+    } catch (e) {
+      console.error(e);
+      return false;
+    }
   }
 
   async function getRuntime() {
     const data = await chrome.storage.local.get('bingAutomationRuntime');
     const rt = data.bingAutomationRuntime;
     if (!rt || typeof rt !== 'object') {
-      return { running: false, searches: [], tabsToClose: [], nextTurnAt: null };
+      return {
+        running: false,
+        searches: [],
+        tabsToClose: [],
+        nextTurnAt: null,
+        restAtRemaining: []
+      };
     }
     return {
       running: Boolean(rt.running),
       searches: Array.isArray(rt.searches) ? rt.searches : [],
       tabsToClose: Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [],
-      nextTurnAt: typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null
+      nextTurnAt: typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null,
+      restAtRemaining: Array.isArray(rt.restAtRemaining) ? rt.restAtRemaining : []
     };
   }
 
@@ -79,14 +162,14 @@
     return next;
   }
 
-  async function addTabToClose(url, timeout = 5000) {
+  async function addTabToClose(url, timeout = jitterMs(5000)) {
     if (!url) return;
     const rt = await getRuntime();
     const tabsToClose = [...rt.tabsToClose, { url, timeout }];
     await saveRuntime({ tabsToClose });
   }
 
-  function waitForElements(selectors, callback, maxWaitMs = 5000, startedAt = Date.now()) {
+  function waitForElements(selectors, callback, maxWaitMs = jitterMs(5000, 300), startedAt = Date.now()) {
     if (aborted) return;
     if (selectors == null) {
       callback(null);
@@ -102,7 +185,7 @@
       callback(null);
       return;
     }
-    trackTimeout(() => waitForElements(selectors, callback, maxWaitMs, startedAt), 500);
+    trackTimeout(() => waitForElements(selectors, callback, maxWaitMs, startedAt), jitterMs(500, 150));
   }
 
   async function openBackgroundTab(url) {
@@ -127,9 +210,17 @@
 
   async function startSearch(config) {
     if (aborted) return;
-    const maxSearches = Math.max(3, Math.min(50, Number(config.maxSearches ?? 32)));
+    const baseMaxSearches = Math.max(3, Math.min(50, Number(config.maxSearches ?? 32)));
+    const searchOffset = Math.floor(Math.random() * 4) - 1;
+    const maxSearches = Math.max(3, baseMaxSearches + searchOffset);
     let searches = [];
-    await saveRuntime({ running: true, searches: [], tabsToClose: [], nextTurnAt: null });
+    await saveRuntime({
+      running: true,
+      searches: [],
+      tabsToClose: [],
+      nextTurnAt: null,
+      restAtRemaining: []
+    });
 
     let resultElements = document.querySelectorAll('.b_caption p');
     if (resultElements.length === 0) {
@@ -162,11 +253,12 @@
       if (config.autoCloseWhenDone) {
         await addTabToClose('https://rewards.bing.com/earn');
       }
-      await new Promise((resolve) => trackTimeout(resolve, 2000));
+      await new Promise((resolve) => trackTimeout(resolve, jitterMs(2000)));
     }
 
     const nextSearchTerm = searches.pop();
-    await saveRuntime({ searches });
+    const restAtRemaining = buildRestCheckpoints(searches.length, config);
+    await saveRuntime({ searches, restAtRemaining });
 
     if (config.autoCloseWhenDone && searches.length > 0) {
       await addTabToClose(generateSearchUrl(searches[0]));
@@ -186,9 +278,13 @@
 
     const href = window.location.href;
     const isSearchPage = href.startsWith('https://www.bing.com/search');
+    const isAutomationSearchPage =
+      isSearchPage && (href.includes('&form=STARTSCRIPT') || href.includes('&FORM=ANNTA1&qs=ds'));
     const isRewardPage = href.startsWith('https://rewards.bing.com');
-    if (!isSearchPage && !isRewardPage) return;
-    chrome.runtime.sendMessage({ type: 'REGISTER_AUTOMATION_TAB' }).catch(() => {});
+    if (!isAutomationSearchPage && !isRewardPage) return;
+    if (isAutomationSearchPage || config.autoBingEarnPage) {
+      chrome.runtime.sendMessage({ type: 'REGISTER_AUTOMATION_TAB' }).catch(() => {});
+    }
 
     const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
       navigator.userAgent
@@ -211,42 +307,44 @@
         }
         if (searches.length > 0 && href.includes('&FORM=ANNTA1&qs=ds')) {
           const targetNode = pointsElem ? document.querySelector(pointsElem) : null;
-          const observerTimeout = 4000;
+          const observerTimeout = jitterMs(4000);
           let nextTriggered = false;
 
           const gotoNextSearch = () => {
             if (aborted || nextTriggered) return;
             nextTriggered = true;
 
-            const timeoutMs = getRandomTimeoutMs(config);
-            saveRuntime({ nextTurnAt: Date.now() + timeoutMs });
+            const restCheckpoints = Array.isArray(runtime.restAtRemaining)
+              ? runtime.restAtRemaining
+              : [];
+            const shouldRest = Boolean(
+              config.randomRestEnabled && restCheckpoints.includes(searches.length)
+            );
+            const waitMs = shouldRest
+              ? getRandomRestDurationMs(config)
+              : getRandomTimeoutMs(config);
 
-            if (config.openRandomLink) {
-              try {
-                let searchLinks = isMobile
-                  ? document.querySelectorAll('.b_algoheader > a')
-                  : document.querySelectorAll('li.b_algo h2 a');
-
-                const excludeDomains = ['britannica.com', 'sunshineseeker.com'];
-                searchLinks = Array.from(searchLinks).filter((link) => {
-                  const metaText =
-                    link.closest('.b_algo')?.querySelector('.b_tpcn div.tpmeta')?.innerText || '';
-                  return !excludeDomains.some((domain) => metaText.includes(domain));
-                });
-
-                if (searchLinks.length > 0) {
-                  const randLink = searchLinks[Math.floor(Math.random() * searchLinks.length)];
-                  const iframe = document.createElement('iframe');
-                  iframe.name = 'randLinkFrame';
-                  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-                  iframe.style.width = '100%';
-                  iframe.style.height = '600px';
-                  randLink.parentElement.appendChild(iframe);
-                  randLink.target = 'randLinkFrame';
-                  randLink.click();
+            if (shouldRest) {
+              const remainingRests = restCheckpoints.filter((n) => n !== searches.length);
+              saveRuntime({ restAtRemaining: remainingRests, nextTurnAt: Date.now() + waitMs });
+              if (config.restClickLinks) {
+                const usedRestLinks = new Set();
+                const extraClicks = Math.floor(Math.random() * 4) + 2;
+                const minAt = Math.min(5000, Math.floor(waitMs * 0.08));
+                const maxAt = Math.max(minAt + 1000, Math.floor(waitMs * 0.85));
+                for (let i = 0; i < extraClicks; i += 1) {
+                  const delay = minAt + Math.floor(Math.random() * (maxAt - minAt + 1));
+                  trackTimeout(() => {
+                    if (!aborted) {
+                      openRandomSearchLinkInIframe(isMobile, 'restRandLinkFrame', usedRestLinks);
+                    }
+                  }, delay);
                 }
-              } catch (e) {
-                console.error(e);
+              }
+            } else {
+              saveRuntime({ nextTurnAt: Date.now() + waitMs });
+              if (config.openRandomLink) {
+                openRandomSearchLinkInIframe(isMobile, 'randLinkFrame');
               }
             }
 
@@ -261,7 +359,7 @@
               if (!aborted && nextTerm) {
                 window.open(generateSearchUrl(nextTerm), '_self');
               }
-            }, timeoutMs);
+            }, waitMs);
           };
 
           const timeoutId = trackTimeout(gotoNextSearch, observerTimeout);
@@ -296,56 +394,153 @@
     let rewardCardsPromise = Promise.resolve();
 
     if (isRewardPage && config.autoBingEarnPage) {
+      const COMPLETED_SEL =
+        'div.bg-statusSuccessRewardsBg, span.mee-icon-SkypeCircleCheck, span.mee-icon-Completed, [class*="statusSuccess"]';
+      const CARD_CONTAINER_SEL =
+        'mee-card, .ds-card-sec, [data-bi-id], [data-rac], [class*="card"], [class*="activity"], [class*="promo"], [role="listitem"]';
+      const EXCLUDED_REWARD_PATHS = new Set([
+        '/',
+        '/earn',
+        '/dashboard',
+        '/redeem',
+        '/status',
+        '/pointsbreakdown',
+        '/about',
+        '/support'
+      ]);
+      const POINTS_TEXT_RE = /\+\s*\d+|\b\d+\s*(?:pts?|points?)\b/i;
+
       const isCompletedCard = (el) => {
         if (!el) return true;
-        if (el.getAttribute('aria-disabled') === 'true') return true;
+        if (el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('disabled')) return true;
+        if (el.closest?.('[aria-disabled="true"]')) return true;
         const aria = (el.getAttribute('aria-label') || '').toLowerCase();
         if (aria.includes('completed')) return true;
-        if (el.querySelector('div.bg-statusSuccessRewardsBg, span.mee-icon-SkypeCircleCheck')) {
-          return true;
-        }
+        if (el.querySelector(COMPLETED_SEL)) return true;
         return false;
       };
 
-      const collectRewardCards = () => {
-        const seen = new Set();
-        const result = [];
-        const isHttpLink = (el) => {
-          try {
-            const parsed = new URL(el.href, location.href);
-            return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-          } catch {
-            return false;
+      const parseRewardUrl = (el) => {
+        try {
+          const rawHref = el.getAttribute?.('href') || '';
+          if (!rawHref || rawHref.startsWith('#')) return null;
+          const parsed = new URL(el.href, location.href);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+          if (parsed.origin === location.origin) {
+            const normPath = parsed.pathname.replace(/\/+$/, '') || '/';
+            if (EXCLUDED_REWARD_PATHS.has(normPath) && !parsed.search) return null;
           }
-        };
-        const addIfValid = (el) => {
-          if (!el || seen.has(el) || isCompletedCard(el) || !isHttpLink(el)) return;
+          return parsed.href;
+        } catch {
+          return null;
+        }
+      };
+
+      const findCardContainer = (el) => {
+        const candidate = el.closest?.(CARD_CONTAINER_SEL);
+        if (!candidate || candidate === el) return candidate || null;
+        const distinctLinks = new Set(
+          Array.from(candidate.querySelectorAll('a[href]'), (a) => parseRewardUrl(a)).filter(Boolean)
+        );
+        return distinctLinks.size <= 1 ? candidate : null;
+      };
+
+      const collectRewardCards = (clickedUrls = new Set()) => {
+        const seen = new Set();
+        const seenUrls = new Set();
+        const result = [];
+
+        const addIfValid = (el, container = null) => {
+          if (!el || seen.has(el)) return;
+          if (el.closest('header, nav, footer, [role="navigation"]')) return;
+          const href = parseRewardUrl(el);
+          if (!href || clickedUrls.has(href) || seenUrls.has(href)) return;
+          const cardContainer = container !== null ? container : findCardContainer(el);
+          if (isCompletedCard(el) || (cardContainer && isCompletedCard(cardContainer))) return;
           seen.add(el);
+          seenUrls.add(href);
           result.push(el);
         };
 
         document
           .querySelectorAll(
-            'a.ds-card-sec:has(span.mee-icon-AddMedium), #moreactivities a[data-rac]:not(:has(div.bg-statusSuccessRewardsBg)), #dailyset .flex-col a.group\\/ctrl:not(:has(div.bg-statusSuccessRewardsBg))'
+            'a.ds-card-sec, .ds-card-sec a[href], #moreactivities a[href], #dailyset a[href], #punchcards a[href], mee-card a[href], [data-bi-id] a[href], a[data-rac][href]'
           )
-          .forEach(addIfValid);
+          .forEach((el) => addIfValid(el));
 
-        if (location.pathname.startsWith('/dashboard')) {
-          document.querySelectorAll('a[href]').forEach((anchor) => {
-            if (seen.has(anchor)) return;
-            const text = (anchor.textContent || '').trim();
-            if (!/\+\s*\d+/.test(text)) return;
-            const cardContainer = anchor.closest(
-              'mee-card, .ds-card-sec, [data-bi-id], [class*="card"], [class*="activity"]'
-            );
-            if (isCompletedCard(anchor) || (cardContainer && isCompletedCard(cardContainer))) {
-              return;
-            }
-            addIfValid(anchor);
-          });
-        }
+        document.querySelectorAll('a[href]').forEach((anchor) => {
+          if (seen.has(anchor)) return;
+          const cardContainer = findCardContainer(anchor);
+          const anchorText = (anchor.textContent || '').trim();
+          const containerText = (cardContainer?.textContent || '').trim();
+          const hasPoints =
+            POINTS_TEXT_RE.test(anchorText) ||
+            (Boolean(cardContainer) && POINTS_TEXT_RE.test(containerText));
+          const hasAddIcon = Boolean(
+            anchor.querySelector('span.mee-icon-AddMedium, [class*="AddMedium"]') ||
+              cardContainer?.querySelector('span.mee-icon-AddMedium, [class*="AddMedium"]')
+          );
+          if (!hasPoints && !hasAddIcon) return;
+          addIfValid(anchor, cardContainer);
+        });
 
         return result;
+      };
+
+      const getOrCreateSilentFrame = (slotIndex) => {
+        const frameName = `rewardsSilentFrame_${slotIndex}`;
+        let iframe = document.querySelector(`iframe[name="${frameName}"]`);
+        if (!iframe) {
+          iframe = document.createElement('iframe');
+          iframe.name = frameName;
+          iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+          iframe.style.cssText =
+            'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
+          document.body.appendChild(iframe);
+        }
+        return { iframe, frameName };
+      };
+
+      const runCardInFrame = (card, iframe, frameName) =>
+        new Promise((stepResolve) => {
+          let settled = false;
+          let fallbackId = null;
+          const finishStep = () => {
+            if (settled) return;
+            settled = true;
+            if (fallbackId !== null) clearTrackedTimeout(fallbackId);
+            iframe.removeEventListener('load', onLoad);
+            trackTimeout(stepResolve, jitterMs(1000));
+          };
+          const onLoad = () => finishStep();
+          iframe.addEventListener('load', onLoad, { once: true });
+          fallbackId = trackTimeout(finishStep, jitterMs(5000));
+          card.target = frameName;
+          card.click();
+        });
+
+      const clickBatch = async (cards, clickedUrls) => {
+        if (cards.length === 0 || aborted) return;
+        let idx = 0;
+
+        while (idx < cards.length && !aborted) {
+          const remaining = cards.length - idx;
+          const batchSize = remaining >= 2 && Math.random() < 0.55 ? 2 : 1;
+          const batch = cards.slice(idx, idx + batchSize);
+          idx += batchSize;
+
+          await Promise.all(
+            batch.map(async (card, slotIndex) => {
+              if (slotIndex > 0 && Math.random() >= 0.4) {
+                await new Promise((r) => trackTimeout(r, jitterMs(180, 120)));
+              }
+              const { iframe, frameName } = getOrCreateSilentFrame(slotIndex);
+              const href = parseRewardUrl(card);
+              if (href) clickedUrls.add(href);
+              await runCardInFrame(card, iframe, frameName);
+            })
+          );
+        }
       };
 
       const clickCards = () =>
@@ -353,41 +548,19 @@
           trackTimeout(async () => {
             try {
               if (aborted) return;
-              const cards = collectRewardCards();
-              if (cards.length === 0) return;
+              const clickedUrls = new Set();
+              const cards = collectRewardCards(clickedUrls);
+              await clickBatch(cards, clickedUrls);
+              if (aborted) return;
 
-              const frameName = 'rewardsSilentFrame';
-              let iframe = document.querySelector(`iframe[name="${frameName}"]`);
-              if (!iframe) {
-                iframe = document.createElement('iframe');
-                iframe.name = frameName;
-                iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-                iframe.style.cssText =
-                  'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
-                document.body.appendChild(iframe);
-              }
-
-              for (const card of cards) {
-                if (aborted) return;
-                await new Promise((stepResolve) => {
-                  let settled = false;
-                  const finishStep = () => {
-                    if (settled) return;
-                    settled = true;
-                    iframe.removeEventListener('load', onLoad);
-                    trackTimeout(stepResolve, 2000);
-                  };
-                  const onLoad = () => finishStep();
-                  iframe.addEventListener('load', onLoad, { once: true });
-                  trackTimeout(finishStep, 5000);
-                  card.target = frameName;
-                  card.click();
-                });
-              }
+              await new Promise((r) => trackTimeout(r, jitterMs(600, 150)));
+              if (aborted) return;
+              const lazyCards = collectRewardCards(clickedUrls);
+              await clickBatch(lazyCards, clickedUrls);
             } finally {
               resolve();
             }
-          }, 2500);
+          }, jitterMs(2500));
         });
 
       rewardCardsPromise =
@@ -413,7 +586,7 @@
             `${location.origin}${location.pathname}` === tab.url)
       );
       if (!tabToClose && location.pathname.startsWith('/spotlight/imagepuzzle')) {
-        tabToClose = { url: href, timeout: 1500 };
+        tabToClose = { url: href, timeout: jitterMs(1500) };
       }
       if (
         !tabToClose &&
@@ -424,7 +597,7 @@
         const queuedSearchClose = latestRuntime.tabsToClose.find((tab) =>
           tab.url.includes('&FORM=ANNTA1&qs=ds')
         );
-        tabToClose = queuedSearchClose || { url: href, timeout: 5000 };
+        tabToClose = queuedSearchClose || { url: href, timeout: jitterMs(5000) };
       }
 
       if (tabToClose) {
@@ -440,7 +613,7 @@
           await rewardCardsPromise;
           if (aborted) return;
           if (location.href.includes('rewards.bing.com/earn') && config.autoBingEarnPage) {
-            await addTabToClose('https://rewards.bing.com/dashboard', 5000);
+            await addTabToClose('https://rewards.bing.com/dashboard', jitterMs(5000));
             await saveRuntime({ nextTurnAt: null });
             window.open('/dashboard', '_self');
             return;

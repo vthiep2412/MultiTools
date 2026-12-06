@@ -7,6 +7,11 @@ import {
   saveState
 } from './shared/tools-registry.js';
 import { inspectUrlDomain } from './shared/punycode.js';
+import {
+  UPDATE_CHECK_ALARM,
+  UPDATE_CHECK_INTERVAL_MS,
+  fetchLatestReleaseInfo
+} from './shared/update-checker.js';
 import './content/bypass-rules-data.js';
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
@@ -29,12 +34,14 @@ const WEB_MATCHES = ['http://*/*', 'https://*/*'];
 const MENU_OPEN_SETTINGS = 'open-settings';
 const MENU_DEBUG_FREEZE_THIS = 'debug-freeze-this-tab';
 const MENU_FREEZE_THIS = 'freeze-this-tab';
+const UPDATE_NOTIFICATION_ID = 'multitools-update-available';
 
 let offscreenCreating = null;
 let qolSyncQueue = Promise.resolve();
 let protectionSyncQueue = Promise.resolve();
 let bingSyncQueue = Promise.resolve();
 let sessionAudioQueue = Promise.resolve();
+let updateCheckInFlight = null;
 let badgeUpdateSeq = 0;
 const tabVolumeQueues = new Map();
 const debugFrozenTabs = new Set();
@@ -1631,6 +1638,32 @@ const BING_AUTOMATION_TABS_KEY = 'bingAutomationTabs';
 const bingChildCloseTimers = new Map();
 let bingTabsQueue = Promise.resolve();
 
+function jitterAutomationMs(baseMs, spreadMs = 500) {
+  const delta = Math.floor(Math.random() * (spreadMs * 2 + 1)) - spreadMs;
+  return Math.max(250, baseMs + delta);
+}
+
+function isBingRewardsUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'bing.com' || host.endsWith('.bing.com');
+  } catch {
+    return false;
+  }
+}
+
+function isBrowserInternalTabUrl(rawUrl) {
+  const u = String(rawUrl || '').toLowerCase();
+  return (
+    u.startsWith('chrome://') ||
+    u.startsWith('edge://') ||
+    u.startsWith('about:newtab') ||
+    u.startsWith('chrome-extension://')
+  );
+}
+
 function enqueueBingTabsOp(fn) {
   const next = bingTabsQueue.then(fn, fn);
   bingTabsQueue = next.catch(() => {});
@@ -1682,7 +1715,7 @@ function clearAllBingAutomationTabs() {
   });
 }
 
-function scheduleBingChildTabClose(tabId, delayMs = 5000) {
+function scheduleBingChildTabClose(tabId, delayMs = jitterAutomationMs(5000)) {
   const existing = bingChildCloseTimers.get(tabId);
   if (existing?.closeTimer) return;
   if (existing?.fallbackTimer) clearTimeout(existing.fallbackTimer);
@@ -1696,7 +1729,10 @@ function scheduleBingChildTabClose(tabId, delayMs = 5000) {
           childTabIds: tabs.childTabIds.filter((id) => id !== tabId)
         });
       }
-      await chrome.tabs.remove(tabId).catch(() => {});
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (tab && (isBingRewardsUrl(tab.url) || !tab.url || tab.url === 'about:blank')) {
+        await chrome.tabs.remove(tabId).catch(() => {});
+      }
     });
   }, delayMs);
   bingChildCloseTimers.set(tabId, { fallbackTimer: null, closeTimer });
@@ -1711,11 +1747,11 @@ function trackBingChildTab(tabId, alreadyComplete = false) {
       await saveBingAutomationTabs(tabs);
     }
     if (alreadyComplete) {
-      scheduleBingChildTabClose(tabId, 5000);
+      scheduleBingChildTabClose(tabId, jitterAutomationMs(5000));
     } else if (!bingChildCloseTimers.has(tabId)) {
       const fallbackTimer = setTimeout(() => {
-        scheduleBingChildTabClose(tabId, 5000);
-      }, 10000);
+        scheduleBingChildTabClose(tabId, jitterAutomationMs(5000));
+      }, jitterAutomationMs(10000, 1000));
       bingChildCloseTimers.set(tabId, { fallbackTimer, closeTimer: null });
     }
   });
@@ -1808,7 +1844,88 @@ async function stopBingAutomation() {
   return { ok: true };
 }
 
+function isTrustedExtensionPage(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return false;
+  return typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
+}
+
+async function ensureUpdateCheckAlarm() {
+  try {
+    const existing = await chrome.alarms.get(UPDATE_CHECK_ALARM);
+    if (!existing) {
+      await chrome.alarms.create(UPDATE_CHECK_ALARM, {
+        periodInMinutes: Math.round(UPDATE_CHECK_INTERVAL_MS / 60000)
+      });
+    }
+  } catch {
+    // Ignore if alarms API is unavailable.
+  }
+}
+
+async function runUpdateCheck({ force = false } = {}) {
+  if (updateCheckInFlight) return updateCheckInFlight;
+
+  const task = (async () => {
+    const currentVersion = getExtensionVersion();
+    const stored = await chrome.storage.local.get(['updateCheckState', 'notifiedUpdateVersion']);
+    const cached = stored.updateCheckState;
+
+    if (
+      !force &&
+      cached &&
+      cached.currentVersion === currentVersion &&
+      cached.status !== 'error' &&
+      typeof cached.checkedAt === 'number' &&
+      Date.now() - cached.checkedAt < UPDATE_CHECK_INTERVAL_MS
+    ) {
+      return { ok: true, state: cached, cached: true };
+    }
+
+    try {
+      const nextState = await fetchLatestReleaseInfo({ currentVersion });
+      await chrome.storage.local.set({ updateCheckState: nextState });
+
+      if (
+        nextState.updateAvailable &&
+        nextState.latestVersion &&
+        stored.notifiedUpdateVersion !== nextState.latestVersion
+      ) {
+        await chrome.storage.local.set({ notifiedUpdateVersion: nextState.latestVersion });
+        try {
+          await chrome.notifications.create(UPDATE_NOTIFICATION_ID, {
+            type: 'basic',
+            iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+            title: 'Multitools Update Available',
+            message: `Version v${nextState.latestVersion} is ready. Open Settings -> About to download the CRX.`
+          });
+        } catch {
+          // Ignore if notifications are unavailable.
+        }
+      }
+
+      return { ok: true, state: nextState, cached: false };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Failed to check for updates.',
+        state: cached || null
+      };
+    }
+  })();
+
+  updateCheckInFlight = task.finally(() => {
+    if (updateCheckInFlight === task) {
+      updateCheckInFlight = null;
+    }
+  });
+  return updateCheckInFlight;
+}
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === UPDATE_CHECK_ALARM) {
+    await runUpdateCheck({ force: false });
+    return;
+  }
   if (alarm.name !== BING_AUTOMATE_ALARM) return;
   const state = await getState();
   if (state.automation?.bing?.enabled && state.automation?.bing?.scheduleEnabled) {
@@ -1821,11 +1938,14 @@ chrome.runtime.onInstalled.addListener((details) => {
   const versionRecord = { extensionVersion: version };
   if (details?.reason === 'update' && details.previousVersion) {
     versionRecord.previousExtensionVersion = details.previousVersion;
+    chrome.storage.local.remove(['updateCheckState', 'notifiedUpdateVersion']).catch(() => {});
   }
   chrome.storage.local.set(versionRecord).catch(() => {});
   enqueueQolSync();
   enqueueProtectionSync();
   enqueueBingAutomationSync();
+  ensureUpdateCheckAlarm();
+  runUpdateCheck({ force: false });
   updateActionBadge();
 });
 
@@ -1833,7 +1953,15 @@ chrome.runtime.onStartup.addListener(() => {
   enqueueQolSync();
   enqueueProtectionSync();
   enqueueBingAutomationSync();
+  ensureUpdateCheckAlarm();
+  runUpdateCheck({ force: false });
   updateActionBadge();
+});
+
+chrome.notifications.onClicked.addListener((notificationId) => {
+  if (notificationId !== UPDATE_NOTIFICATION_ID) return;
+  chrome.notifications.clear(notificationId).catch(() => {});
+  chrome.tabs.create({ url: chrome.runtime.getURL('settings/settings.html#about') }).catch(() => {});
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -1889,32 +2017,69 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 
 chrome.tabs.onCreated.addListener((tab) => {
   if (typeof tab?.id !== 'number' || typeof tab.openerTabId !== 'number') return;
+  const initialUrl = tab.pendingUrl || tab.url || '';
+  if (isBrowserInternalTabUrl(initialUrl)) return;
+
   enqueueBingTabsOp(async () => {
     const [localData, state] = await Promise.all([
       chrome.storage.local.get('bingAutomationRuntime'),
       getState()
     ]);
-    if (
-      !localData.bingAutomationRuntime?.running ||
-      !state.automation?.bing?.enabled ||
-      !state.automation?.bing?.autoCloseWhenDone
-    ) {
+    if (!localData.bingAutomationRuntime?.running || !state.automation?.bing?.enabled) {
       return;
     }
     const tracked = await getBingAutomationTabs();
-    if (!tracked.ownerTabIds.includes(tab.openerTabId) || tracked.ownerTabIds.includes(tab.id)) {
+    const openedByAutomation =
+      tracked.ownerTabIds.includes(tab.openerTabId) ||
+      tracked.childTabIds.includes(tab.openerTabId);
+    if (!openedByAutomation || tracked.ownerTabIds.includes(tab.id)) {
       return;
     }
+
+    const win =
+      typeof tab.windowId === 'number'
+        ? await chrome.windows.get(tab.windowId).catch(() => null)
+        : null;
+    if (win?.type === 'popup') {
+      await chrome.tabs.remove(tab.id).catch(() => {});
+      return;
+    }
+
+    if (
+      (initialUrl.startsWith('http://') || initialUrl.startsWith('https://')) &&
+      !isBingRewardsUrl(initialUrl)
+    ) {
+      await chrome.tabs.remove(tab.id).catch(() => {});
+      return;
+    }
+
     if (!tracked.childTabIds.includes(tab.id)) {
       tracked.childTabIds.push(tab.id);
       await saveBingAutomationTabs(tracked);
     }
-    if (tab.status === 'complete') {
-      scheduleBingChildTabClose(tab.id, 5000);
+
+    if (!state.automation?.bing?.autoCloseWhenDone) {
+      if (!initialUrl || initialUrl === 'about:blank') {
+        const blankPopupTimer = setTimeout(() => {
+          enqueueBingTabsOp(async () => {
+            const latestTab = await chrome.tabs.get(tab.id).catch(() => null);
+            const url = latestTab?.pendingUrl || latestTab?.url || '';
+            if (latestTab && (!url || url === 'about:blank' || !isBingRewardsUrl(url))) {
+              await chrome.tabs.remove(tab.id).catch(() => {});
+            }
+          });
+        }, jitterAutomationMs(3500, 500));
+        bingChildCloseTimers.set(tab.id, { fallbackTimer: blankPopupTimer, closeTimer: null });
+      }
+      return;
+    }
+
+    if (tab.status === 'complete' && isBingRewardsUrl(initialUrl)) {
+      scheduleBingChildTabClose(tab.id, jitterAutomationMs(5000));
     } else if (!bingChildCloseTimers.has(tab.id)) {
       const fallbackTimer = setTimeout(() => {
-        scheduleBingChildTabClose(tab.id, 5000);
-      }, 10000);
+        scheduleBingChildTabClose(tab.id, jitterAutomationMs(5000));
+      }, jitterAutomationMs(10000, 1000));
       bingChildCloseTimers.set(tab.id, { fallbackTimer, closeTimer: null });
     }
   });
@@ -1971,11 +2136,42 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
   handleTabUpdatedAudioSync(tabId, changeInfo);
 
-  if (changeInfo.status === 'complete') {
+  if (changeInfo.url || changeInfo.status === 'complete') {
     enqueueBingTabsOp(async () => {
-      const tracked = await getBingAutomationTabs();
-      if (tracked.childTabIds.includes(tabId)) {
-        scheduleBingChildTabClose(tabId, 5000);
+      const [localData, state, tracked] = await Promise.all([
+        chrome.storage.local.get('bingAutomationRuntime'),
+        getState(),
+        getBingAutomationTabs()
+      ]);
+      if (!tracked.childTabIds.includes(tabId)) return;
+      if (!localData.bingAutomationRuntime?.running || !state.automation?.bing?.enabled) return;
+
+      const currentTab = await chrome.tabs.get(tabId).catch(() => null);
+      const currentUrl = changeInfo.url || currentTab?.pendingUrl || currentTab?.url || '';
+      if (isBrowserInternalTabUrl(currentUrl)) {
+        clearBingChildTimer(tabId);
+        await saveBingAutomationTabs({
+          ownerTabIds: tracked.ownerTabIds,
+          childTabIds: tracked.childTabIds.filter((id) => id !== tabId)
+        });
+        return;
+      }
+      if (
+        (currentUrl.startsWith('http://') || currentUrl.startsWith('https://')) &&
+        !isBingRewardsUrl(currentUrl)
+      ) {
+        clearBingChildTimer(tabId);
+        await saveBingAutomationTabs({
+          ownerTabIds: tracked.ownerTabIds,
+          childTabIds: tracked.childTabIds.filter((id) => id !== tabId)
+        });
+        await chrome.tabs.remove(tabId).catch(() => {});
+        return;
+      }
+      if (changeInfo.status === 'complete' && state.automation?.bing?.autoCloseWhenDone) {
+        if (isBingRewardsUrl(currentUrl)) {
+          scheduleBingChildTabClose(tabId, jitterAutomationMs(5000));
+        }
       }
     });
   }
@@ -2147,7 +2343,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       if (message.type === 'REGISTER_AUTOMATION_TAB') {
-        if (typeof sender.tab?.id === 'number') {
+        if (typeof sender.tab?.id === 'number' && isBingRewardsUrl(sender.tab?.url)) {
           await registerBingOwnerTab(sender.tab.id);
         }
         sendResponse({ ok: true, tabId: sender.tab?.id ?? null });
@@ -2170,10 +2366,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       if (message.type === 'CLOSE_AUTOMATION_TAB') {
         const tabId = sender.tab?.id;
-        if (typeof tabId === 'number') {
+        if (typeof tabId === 'number' && isBingRewardsUrl(sender.tab?.url)) {
           await chrome.tabs.remove(tabId).catch(() => {});
         }
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (message.type === 'GET_UPDATE_STATUS') {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const stored = await chrome.storage.local.get('updateCheckState');
+        sendResponse({ ok: true, state: stored.updateCheckState || null });
+        return;
+      }
+
+      if (message.type === 'CHECK_FOR_UPDATES') {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const res = await runUpdateCheck({ force: Boolean(message.force) });
+        sendResponse(res);
         return;
       }
 

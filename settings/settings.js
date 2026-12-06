@@ -6,6 +6,7 @@ import {
   TOOL_BY_ID,
   applyTheme,
   exportSettingsPayload,
+  fetchManifestVersion,
   getExtensionVersion,
   getState,
   importSettingsPayload,
@@ -17,6 +18,12 @@ import {
   setThemeToggleContent,
   syncRangeFill
 } from '../shared/tools-registry.js';
+import {
+  RELEASE_ASSET_FILENAME,
+  RELEASE_ZIP_FILENAME,
+  REPO_RELEASES_URL,
+  buildReleaseAssetUrl
+} from '../shared/update-checker.js';
 
 const navButtons = Array.from(document.querySelectorAll('.nav-item'));
 const tabPanels = {
@@ -91,12 +98,34 @@ const bingTimeoutMinSlider = document.getElementById('bingTimeoutMinSlider');
 const bingTimeoutMaxSlider = document.getElementById('bingTimeoutMaxSlider');
 const bingTimeoutRangeValue = document.getElementById('bingTimeoutRangeValue');
 const bingTimeoutRangeFill = document.getElementById('bingTimeoutRangeFill');
+const bingRandomRestToggle = document.getElementById('bingRandomRestToggle');
+const bingRandomRestBox = document.getElementById('bingRandomRestBox');
+const bingRestTimeMinSlider = document.getElementById('bingRestTimeMinSlider');
+const bingRestTimeMaxSlider = document.getElementById('bingRestTimeMaxSlider');
+const bingRestTimeRangeValue = document.getElementById('bingRestTimeRangeValue');
+const bingRestTimeRangeFill = document.getElementById('bingRestTimeRangeFill');
+const bingRestCountMinSlider = document.getElementById('bingRestCountMinSlider');
+const bingRestCountMaxSlider = document.getElementById('bingRestCountMaxSlider');
+const bingRestCountRangeValue = document.getElementById('bingRestCountRangeValue');
+const bingRestCountRangeFill = document.getElementById('bingRestCountRangeFill');
+const bingRestClickLinksToggle = document.getElementById('bingRestClickLinksToggle');
 const bingOpenRandomLinkToggle = document.getElementById('bingOpenRandomLinkToggle');
 const bingAutoEarnPageToggle = document.getElementById('bingAutoEarnPageToggle');
 const bingAutoCloseToggle = document.getElementById('bingAutoCloseToggle');
 const bingOpenPointBreakdownToggle = document.getElementById('bingOpenPointBreakdownToggle');
 
 const showExperimentalToggle = document.getElementById('showExperimentalToggle');
+const aboutUpdateDot = document.getElementById('aboutUpdateDot');
+const updateStatusSummary = document.getElementById('updateStatusSummary');
+const updateCurrentVer = document.getElementById('updateCurrentVer');
+const updateArrowIcon = document.getElementById('updateArrowIcon');
+const updateAvailablePill = document.getElementById('updateAvailablePill');
+const updateAvailableLabel = document.getElementById('updateAvailableLabel');
+const updateAvailableVer = document.getElementById('updateAvailableVer');
+const checkUpdatesBtn = document.getElementById('checkUpdatesBtn');
+const openUpdateModalBtn = document.getElementById('openUpdateModalBtn');
+const viewReleaseLink = document.getElementById('viewReleaseLink');
+const updateNotice = document.getElementById('updateNotice');
 const exportSettingsBtn = document.getElementById('exportSettingsBtn');
 const importSettingsBtn = document.getElementById('importSettingsBtn');
 const importSettingsInput = document.getElementById('importSettingsInput');
@@ -110,6 +139,7 @@ const aboutLicenseLabel = document.getElementById('aboutLicenseLabel');
 const aboutIconBtn = document.getElementById('aboutIconBtn');
 
 let currentState = null;
+let latestUpdateState = null;
 let draggedToolId = null;
 
 function switchTab(tabName) {
@@ -542,10 +572,16 @@ function renderQolSwitches() {
   renderExperimentalControls();
 }
 
+let resolvedManifestVersion = getExtensionVersion();
+
+function formatCurrentVersion() {
+  const version = resolvedManifestVersion || getExtensionVersion();
+  return version ? `v${version}` : '—';
+}
+
 function renderAboutInfo() {
-  const version = getExtensionVersion();
   aboutAppName.textContent = APP_META.name;
-  aboutVersionBadge.textContent = `v${version}`;
+  aboutVersionBadge.textContent = formatCurrentVersion();
   aboutAuthor.textContent = APP_META.author;
   aboutAuthor.href = APP_META.authorUrl;
   aboutGithubBtn.href = APP_META.repoUrl;
@@ -858,12 +894,56 @@ async function saveBingAutomation(patch) {
   }
 }
 
-function updateDualRangeVisual(minVal, maxVal) {
-  const minPct = ((minVal - 1) / 59) * 100;
-  const maxPct = ((maxVal - 1) / 59) * 100;
-  bingTimeoutRangeFill.style.left = `${minPct}%`;
-  bingTimeoutRangeFill.style.width = `${Math.max(0, maxPct - minPct)}%`;
-  bingTimeoutRangeValue.textContent = `${minVal}–${maxVal}s`;
+function updateDualRangeVisual({
+  minVal,
+  maxVal,
+  minBound,
+  maxBound,
+  fillEl,
+  valueEl,
+  suffix = ''
+}) {
+  const span = Math.max(1, maxBound - minBound);
+  const minPct = ((minVal - minBound) / span) * 100;
+  const maxPct = ((maxVal - minBound) / span) * 100;
+  fillEl.style.left = `${minPct}%`;
+  fillEl.style.width = `${Math.max(0, maxPct - minPct)}%`;
+  valueEl.textContent = `${minVal}–${maxVal}${suffix}`;
+}
+
+function bindDualRangeControl({
+  minInput,
+  maxInput,
+  fillEl,
+  valueEl,
+  minBound,
+  maxBound,
+  suffix = '',
+  onCommit
+}) {
+  const handleInput = (changed) => {
+    let minVal = Number(minInput.value);
+    let maxVal = Number(maxInput.value);
+    if (minVal > maxVal) {
+      if (changed === 'min') {
+        minVal = maxVal;
+        minInput.value = String(minVal);
+      } else {
+        maxVal = minVal;
+        maxInput.value = String(maxVal);
+      }
+    }
+    updateDualRangeVisual({ minVal, maxVal, minBound, maxBound, fillEl, valueEl, suffix });
+  };
+
+  const commit = () => {
+    onCommit(Number(minInput.value), Number(maxInput.value));
+  };
+
+  minInput.addEventListener('input', () => handleInput('min'));
+  maxInput.addEventListener('input', () => handleInput('max'));
+  minInput.addEventListener('change', commit);
+  maxInput.addEventListener('change', commit);
 }
 
 function renderAutomationSettings() {
@@ -891,7 +971,49 @@ function renderAutomationSettings() {
   const timeoutMax = Number(bing.timeoutMax ?? 25);
   bingTimeoutMinSlider.value = String(timeoutMin);
   bingTimeoutMaxSlider.value = String(timeoutMax);
-  updateDualRangeVisual(timeoutMin, timeoutMax);
+  updateDualRangeVisual({
+    minVal: timeoutMin,
+    maxVal: timeoutMax,
+    minBound: 1,
+    maxBound: 60,
+    fillEl: bingTimeoutRangeFill,
+    valueEl: bingTimeoutRangeValue,
+    suffix: 's'
+  });
+
+  const randomRestEnabled = Boolean(bing.randomRestEnabled);
+  bingRandomRestToggle.checked = randomRestEnabled;
+  bingRandomRestBox.hidden = !randomRestEnabled;
+
+  const restMinutesMin = Number(bing.restMinutesMin ?? 5);
+  const restMinutesMax = Number(bing.restMinutesMax ?? 10);
+  bingRestTimeMinSlider.value = String(restMinutesMin);
+  bingRestTimeMaxSlider.value = String(restMinutesMax);
+  updateDualRangeVisual({
+    minVal: restMinutesMin,
+    maxVal: restMinutesMax,
+    minBound: 1,
+    maxBound: 15,
+    fillEl: bingRestTimeRangeFill,
+    valueEl: bingRestTimeRangeValue,
+    suffix: 'm'
+  });
+
+  const restCountMin = Number(bing.restCountMin ?? 1);
+  const restCountMax = Number(bing.restCountMax ?? 2);
+  bingRestCountMinSlider.value = String(restCountMin);
+  bingRestCountMaxSlider.value = String(restCountMax);
+  updateDualRangeVisual({
+    minVal: restCountMin,
+    maxVal: restCountMax,
+    minBound: 1,
+    maxBound: 4,
+    fillEl: bingRestCountRangeFill,
+    valueEl: bingRestCountRangeValue
+  });
+
+  bingRestClickLinksToggle.checked =
+    bing.restClickLinks === undefined ? true : Boolean(bing.restClickLinks);
 
   bingOpenRandomLinkToggle.checked = Boolean(bing.openRandomLink);
   bingAutoEarnPageToggle.checked = Boolean(bing.autoBingEarnPage);
@@ -921,34 +1043,45 @@ bingMaxSearchesSlider.addEventListener('change', () => {
   saveBingAutomation({ maxSearches: Number(bingMaxSearchesSlider.value) });
 });
 
-function handleTimeoutRangeInput(changed) {
-  let minVal = Number(bingTimeoutMinSlider.value);
-  let maxVal = Number(bingTimeoutMaxSlider.value);
-  if (minVal > maxVal) {
-    if (changed === 'min') {
-      minVal = maxVal;
-      bingTimeoutMinSlider.value = String(minVal);
-    } else {
-      maxVal = minVal;
-      bingTimeoutMaxSlider.value = String(maxVal);
-    }
-  }
-  updateDualRangeVisual(minVal, maxVal);
-}
-
-bingTimeoutMinSlider.addEventListener('input', () => handleTimeoutRangeInput('min'));
-bingTimeoutMaxSlider.addEventListener('input', () => handleTimeoutRangeInput('max'));
-bingTimeoutMinSlider.addEventListener('change', () => {
-  saveBingAutomation({
-    timeoutMin: Number(bingTimeoutMinSlider.value),
-    timeoutMax: Number(bingTimeoutMaxSlider.value)
-  });
+bindDualRangeControl({
+  minInput: bingTimeoutMinSlider,
+  maxInput: bingTimeoutMaxSlider,
+  fillEl: bingTimeoutRangeFill,
+  valueEl: bingTimeoutRangeValue,
+  minBound: 1,
+  maxBound: 60,
+  suffix: 's',
+  onCommit: (timeoutMin, timeoutMax) => saveBingAutomation({ timeoutMin, timeoutMax })
 });
-bingTimeoutMaxSlider.addEventListener('change', () => {
-  saveBingAutomation({
-    timeoutMin: Number(bingTimeoutMinSlider.value),
-    timeoutMax: Number(bingTimeoutMaxSlider.value)
-  });
+
+bingRandomRestToggle.addEventListener('change', () => {
+  saveBingAutomation({ randomRestEnabled: bingRandomRestToggle.checked });
+});
+
+bindDualRangeControl({
+  minInput: bingRestTimeMinSlider,
+  maxInput: bingRestTimeMaxSlider,
+  fillEl: bingRestTimeRangeFill,
+  valueEl: bingRestTimeRangeValue,
+  minBound: 1,
+  maxBound: 15,
+  suffix: 'm',
+  onCommit: (restMinutesMin, restMinutesMax) =>
+    saveBingAutomation({ restMinutesMin, restMinutesMax })
+});
+
+bindDualRangeControl({
+  minInput: bingRestCountMinSlider,
+  maxInput: bingRestCountMaxSlider,
+  fillEl: bingRestCountRangeFill,
+  valueEl: bingRestCountRangeValue,
+  minBound: 1,
+  maxBound: 4,
+  onCommit: (restCountMin, restCountMax) => saveBingAutomation({ restCountMin, restCountMax })
+});
+
+bingRestClickLinksToggle.addEventListener('change', () => {
+  saveBingAutomation({ restClickLinks: bingRestClickLinksToggle.checked });
 });
 
 bingOpenRandomLinkToggle.addEventListener('change', () => {
@@ -982,6 +1115,439 @@ function setBackupNotice(message = '', variant = '') {
   backupNotice.className = `about-backup-notice ${variant === 'success' ? 'is-success' : 'is-error'}`;
   backupNotice.hidden = false;
 }
+
+function setUpdateNotice(message = '', variant = '') {
+  if (!message) {
+    updateNotice.hidden = true;
+    updateNotice.textContent = '';
+    updateNotice.className = 'about-backup-notice';
+    return;
+  }
+  updateNotice.textContent = message;
+  updateNotice.className = `about-backup-notice ${variant === 'success' ? 'is-success' : 'is-error'}`;
+  updateNotice.hidden = false;
+}
+
+function formatCheckedAt(timestamp) {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return '';
+  try {
+    return new Date(timestamp).toLocaleString([], {
+      dateStyle: 'short',
+      timeStyle: 'short'
+    });
+  } catch {
+    return '';
+  }
+}
+
+function renderUpdateState(state, transientError = '') {
+  latestUpdateState = state || null;
+  const hasUpdate = Boolean(state?.updateAvailable && state?.latestVersion);
+  const checkedLabel = formatCheckedAt(state?.checkedAt);
+  const releaseHref = state?.releaseUrl || REPO_RELEASES_URL;
+
+  aboutUpdateDot.hidden = !hasUpdate;
+  updateCurrentVer.textContent = formatCurrentVersion();
+  viewReleaseLink.href = releaseHref;
+
+  updateAvailablePill.className = 'update-ver-pill';
+
+  if (hasUpdate) {
+    updateStatusSummary.textContent = checkedLabel
+      ? `New release found · Checked ${checkedLabel}`
+      : 'A newer release is available on GitHub.';
+    updateArrowIcon.hidden = false;
+    updateAvailablePill.hidden = false;
+    updateAvailablePill.classList.add('is-available');
+    updateAvailableLabel.textContent = 'Available';
+    updateAvailableVer.textContent = `v${state.latestVersion}`;
+    openUpdateModalBtn.hidden = false;
+  } else if (state?.status === 'up-to-date') {
+    updateStatusSummary.textContent = checkedLabel
+      ? `Up to date · Checked ${checkedLabel}`
+      : 'Up to date with the latest release.';
+    updateArrowIcon.hidden = false;
+    updateAvailablePill.hidden = false;
+    updateAvailablePill.classList.add('is-current');
+    updateAvailableLabel.textContent = 'Latest';
+    updateAvailableVer.textContent = `v${state.latestVersion || currentVersion}`;
+    openUpdateModalBtn.hidden = true;
+  } else if (state?.status === 'no-releases') {
+    updateStatusSummary.textContent = checkedLabel
+      ? `No releases published yet · Checked ${checkedLabel}`
+      : 'No releases published yet.';
+    updateArrowIcon.hidden = true;
+    updateAvailablePill.hidden = false;
+    updateAvailablePill.classList.add('is-muted');
+    updateAvailableLabel.textContent = 'Releases';
+    updateAvailableVer.textContent = 'None yet';
+    openUpdateModalBtn.hidden = true;
+  } else {
+    updateStatusSummary.textContent = 'Check GitHub Releases for newer versions.';
+    updateArrowIcon.hidden = true;
+    updateAvailablePill.hidden = true;
+    openUpdateModalBtn.hidden = true;
+  }
+
+  setUpdateNotice(transientError, transientError ? 'error' : '');
+}
+
+function createExternalLinkIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p1.setAttribute('d', 'M7 17L17 7');
+  const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p2.setAttribute('d', 'M7 7h10v10');
+  svg.append(p1, p2);
+  return svg;
+}
+
+function createVersionPill(label, versionText, modifierClass = '') {
+  const pill = document.createElement('span');
+  pill.className = `update-ver-pill${modifierClass ? ` ${modifierClass}` : ''}`;
+
+  const lbl = document.createElement('span');
+  lbl.className = 'update-ver-label';
+  lbl.textContent = label;
+
+  const val = document.createElement('strong');
+  val.className = 'update-ver-value';
+  val.textContent = versionText;
+
+  pill.append(lbl, val);
+  return pill;
+}
+
+function buildUpdateInstructions(kind) {
+  if (kind === 'crx') {
+    return {
+      title: `Install ${RELEASE_ASSET_FILENAME}`,
+      steps: [
+        ['Open ', 'chrome://extensions', ' and turn on Developer mode.'],
+        ['Drag and drop ', RELEASE_ASSET_FILENAME, ' onto the extensions page to update in-place.'],
+        ['Your saved settings and data stay intact automatically.']
+      ]
+    };
+  }
+  return {
+    title: `Install ${RELEASE_ZIP_FILENAME}`,
+    steps: [
+      ['Extract ', RELEASE_ZIP_FILENAME, ' into your Multitools folder and replace the existing files.'],
+      ['Open ', 'chrome://extensions', ' with Developer mode enabled.'],
+      ['Click Reload on Multitools (or Load unpacked if switching from another install). Your settings stay intact.']
+    ]
+  };
+}
+
+function openUpdateModal(state) {
+  if (!state?.latestVersion) return;
+
+  const currentVersionLabel = formatCurrentVersion();
+  const crxUrl =
+    state.crxUrl ||
+    state.downloadUrl ||
+    (state.tagName ? buildReleaseAssetUrl(state.tagName, RELEASE_ASSET_FILENAME) : '');
+  const zipUrl =
+    state.zipUrl ||
+    (state.tagName ? buildReleaseAssetUrl(state.tagName, RELEASE_ZIP_FILENAME) : '');
+  const releaseHref = state.releaseUrl || REPO_RELEASES_URL;
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'confirm-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+
+  const card = document.createElement('div');
+  card.className = 'confirm-card update-modal-card';
+
+  const header = document.createElement('div');
+  header.className = 'update-modal-header';
+
+  const heading = document.createElement('h3');
+  heading.className = 'confirm-title';
+  heading.textContent = `Update to v${state.latestVersion}`;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'update-modal-close';
+  closeBtn.setAttribute('aria-label', 'Close update dialog');
+  closeBtn.textContent = '×';
+
+  header.append(heading, closeBtn);
+
+  const versionRow = document.createElement('div');
+  versionRow.className = 'update-modal-versions';
+
+  const pills = document.createElement('div');
+  pills.className = 'update-version-pills';
+  const arrow = document.createElement('span');
+  arrow.className = 'update-ver-arrow';
+  arrow.textContent = '→';
+  pills.append(
+    createVersionPill('Current', currentVersionLabel),
+    arrow,
+    createVersionPill('Available', `v${state.latestVersion}`, 'is-available')
+  );
+
+  const releaseAnchor = document.createElement('a');
+  releaseAnchor.className = 'row-btn row-btn-link';
+  releaseAnchor.href = releaseHref;
+  releaseAnchor.target = '_blank';
+  releaseAnchor.rel = 'noopener noreferrer';
+  const releaseLabel = document.createElement('span');
+  releaseLabel.textContent = 'Release';
+  releaseAnchor.append(releaseLabel, createExternalLinkIcon());
+
+  versionRow.append(pills, releaseAnchor);
+
+  const optionsGrid = document.createElement('div');
+  optionsGrid.className = 'update-modal-options';
+
+  const statusBox = document.createElement('div');
+  statusBox.className = 'update-modal-status';
+  statusBox.hidden = true;
+
+  const stepsBox = document.createElement('div');
+  stepsBox.className = 'update-modal-steps';
+  stepsBox.hidden = true;
+
+  let activeDownloadId = null;
+  let activeKind = null;
+  let isDownloading = false;
+
+  const makeOptionCard = ({ kind, title, badge, description, url, filename, primary }) => {
+    const option = document.createElement('div');
+    option.className = 'update-option-card';
+
+    const copy = document.createElement('div');
+    copy.style.display = 'flex';
+    copy.style.flexDirection = 'column';
+    copy.style.gap = '6px';
+
+    const head = document.createElement('div');
+    head.className = 'update-option-head';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'update-option-title';
+    titleEl.textContent = title;
+
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'update-option-badge';
+    badgeEl.textContent = badge;
+
+    head.append(titleEl, badgeEl);
+
+    const descEl = document.createElement('p');
+    descEl.className = 'update-option-desc';
+    descEl.textContent = description;
+
+    copy.append(head, descEl);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `row-btn${primary ? ' primary' : ''}`;
+    btn.textContent = `Download .${kind}`;
+    btn.disabled = !url;
+    btn.addEventListener('click', () => startDownload(kind, url, filename));
+
+    option.append(copy, btn);
+    return { option, btn };
+  };
+
+  const crxOption = makeOptionCard({
+    kind: 'crx',
+    title: 'CRX Package',
+    badge: 'Drag & drop',
+    description: 'Drop onto extensions page. Best for Edge, Brave, or policy-enabled Chrome.',
+    url: crxUrl,
+    filename: RELEASE_ASSET_FILENAME,
+    primary: true
+  });
+
+  const zipOption = makeOptionCard({
+    kind: 'zip',
+    title: 'ZIP Archive',
+    badge: 'Load unpacked',
+    description: 'Extract and replace your unpacked folder. Works on stock Google Chrome.',
+    url: zipUrl,
+    filename: RELEASE_ZIP_FILENAME,
+    primary: false
+  });
+
+  optionsGrid.append(crxOption.option, zipOption.option);
+
+  const setButtonsBusy = (busy) => {
+    isDownloading = busy;
+    crxOption.btn.disabled = busy || !crxUrl;
+    zipOption.btn.disabled = busy || !zipUrl;
+  };
+
+  const showStatus = (message, variant = '') => {
+    statusBox.textContent = message;
+    statusBox.className = `update-modal-status${variant ? ` is-${variant}` : ''}`;
+    statusBox.hidden = false;
+  };
+
+  const renderInstructions = (kind, downloadId) => {
+    const info = buildUpdateInstructions(kind);
+    stepsBox.replaceChildren();
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'update-modal-steps-title';
+    titleEl.textContent = info.title;
+
+    const listEl = document.createElement('ol');
+    for (const parts of info.steps) {
+      const li = document.createElement('li');
+      if (parts.length === 1) {
+        li.textContent = parts[0];
+      } else {
+        const before = document.createTextNode(parts[0]);
+        const code = document.createElement('code');
+        code.textContent = parts[1];
+        const after = document.createTextNode(parts[2]);
+        li.append(before, code, after);
+      }
+      listEl.appendChild(li);
+    }
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'update-modal-step-actions';
+
+    if (typeof downloadId === 'number') {
+      const showBtn = document.createElement('button');
+      showBtn.type = 'button';
+      showBtn.className = 'row-btn';
+      showBtn.textContent = 'Show in Folder';
+      showBtn.addEventListener('click', () => {
+        chrome.downloads.show(downloadId);
+      });
+      actionRow.appendChild(showBtn);
+    }
+
+    const extBtn = document.createElement('button');
+    extBtn.type = 'button';
+    extBtn.className = 'row-btn primary';
+    extBtn.textContent = 'Open Extensions Page';
+    extBtn.addEventListener('click', () => {
+      chrome.tabs.create({ url: 'chrome://extensions' }).catch(() => {});
+    });
+    actionRow.appendChild(extBtn);
+
+    stepsBox.append(titleEl, listEl, actionRow);
+    stepsBox.hidden = false;
+  };
+
+  const handleDownloadChanged = (delta) => {
+    if (delta.id !== activeDownloadId || !delta.state?.current) return;
+    if (delta.state.current === 'complete') {
+      const finishedId = activeDownloadId;
+      const finishedKind = activeKind;
+      activeDownloadId = null;
+      setButtonsBusy(false);
+      const fileLabel = finishedKind === 'crx' ? RELEASE_ASSET_FILENAME : RELEASE_ZIP_FILENAME;
+      showStatus(`${fileLabel} downloaded. Follow the steps below to finish updating.`, 'success');
+      renderInstructions(finishedKind, finishedId);
+    } else if (delta.state.current === 'interrupted') {
+      activeDownloadId = null;
+      setButtonsBusy(false);
+      const reason = delta.error?.current === 'USER_CANCELED'
+        ? 'Download canceled.'
+        : 'Download failed. Please try again.';
+      showStatus(reason, 'error');
+    }
+  };
+
+  const startDownload = async (kind, url, filename) => {
+    if (isDownloading) return;
+    if (!url || !url.startsWith('https://github.com/vthiep2412/MultiTools/')) {
+      showStatus('Invalid release download URL.', 'error');
+      return;
+    }
+
+    setButtonsBusy(true);
+    activeKind = kind;
+    stepsBox.hidden = true;
+    showStatus(`Downloading ${filename}...`);
+
+    try {
+      const downloadId = await chrome.downloads.download({
+        url,
+        filename,
+        saveAs: true
+      });
+      activeDownloadId = downloadId;
+      const [item] = await chrome.downloads.search({ id: downloadId });
+      if (item?.state === 'complete') {
+        handleDownloadChanged({ id: downloadId, state: { current: 'complete' } });
+      } else if (item?.state === 'interrupted') {
+        handleDownloadChanged({
+          id: downloadId,
+          state: { current: 'interrupted' },
+          error: { current: item.error }
+        });
+      }
+    } catch (err) {
+      activeDownloadId = null;
+      setButtonsBusy(false);
+      showStatus(err?.message || `Failed to download ${filename}.`, 'error');
+    }
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === 'Escape') {
+      close();
+    }
+  };
+
+  const close = () => {
+    chrome.downloads.onChanged.removeListener(handleDownloadChanged);
+    document.removeEventListener('keydown', handleKeyDown);
+    backdrop.remove();
+  };
+
+  chrome.downloads.onChanged.addListener(handleDownloadChanged);
+  document.addEventListener('keydown', handleKeyDown);
+  closeBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop) close();
+  });
+
+  card.append(header, versionRow, optionsGrid, statusBox, stepsBox);
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+}
+
+checkUpdatesBtn.addEventListener('click', async () => {
+  checkUpdatesBtn.disabled = true;
+  checkUpdatesBtn.textContent = 'Checking...';
+  setUpdateNotice();
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'CHECK_FOR_UPDATES', force: true });
+    renderUpdateState(res?.state || null, res?.ok ? '' : (res?.error || 'Failed to check for updates.'));
+  } catch (err) {
+    setUpdateNotice(err?.message || 'Failed to check for updates.', 'error');
+  } finally {
+    checkUpdatesBtn.disabled = false;
+    checkUpdatesBtn.textContent = 'Check';
+  }
+});
+
+openUpdateModalBtn.addEventListener('click', () => {
+  if (latestUpdateState?.updateAvailable && latestUpdateState?.latestVersion) {
+    openUpdateModal(latestUpdateState);
+  }
+});
 
 exportSettingsBtn.addEventListener('click', async () => {
   setBackupNotice();
@@ -1060,14 +1626,35 @@ importSettingsInput.addEventListener('change', async () => {
 async function init() {
   initAboutEasterEgg({ iconBtn: aboutIconBtn, aboutTab: tabPanels.about });
   renderAboutInfo();
+  if (!resolvedManifestVersion) {
+    fetchManifestVersion().then((version) => {
+      if (!version) return;
+      resolvedManifestVersion = version;
+      renderAboutInfo();
+      updateCurrentVer.textContent = formatCurrentVersion();
+    });
+  }
+  const initialTab = window.location.hash.replace(/^#/, '');
+  if (initialTab && tabPanels[initialTab]) {
+    switchTab(initialTab);
+  }
   currentState = await getState();
   renderArrangeLists();
   renderQolSwitches();
   renderAutomationSettings();
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'GET_UPDATE_STATUS' });
+    renderUpdateState(res?.state || null);
+  } catch {
+    renderUpdateState(null);
+  }
 }
 
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== 'local') return;
+  if (changes.updateCheckState) {
+    renderUpdateState(changes.updateCheckState.newValue || null);
+  }
   if (
     changes.enabledTools ||
     changes.availableTools ||

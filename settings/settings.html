@@ -21,7 +21,10 @@
           <button class="nav-item" type="button" data-tab="qol">QOL</button>
           <button class="nav-item" type="button" data-tab="automation">Automation</button>
           <button class="nav-item" type="button" data-tab="protection">Protection</button>
-          <button class="nav-item" type="button" data-tab="about">About</button>
+          <button class="nav-item" type="button" data-tab="about">
+            <span>About</span>
+            <span id="aboutUpdateDot" class="nav-update-dot" hidden aria-label="Update available"></span>
+          </button>
         </nav>
       </div>
       <div class="sidebar-bottom">
@@ -251,6 +254,64 @@
                   <div id="bingTimeoutRangeFill" class="dual-range-fill"></div>
                   <input id="bingTimeoutMinSlider" class="dual-range-input" type="range" min="1" max="60" step="1" value="12" aria-label="Minimum wait seconds">
                   <input id="bingTimeoutMaxSlider" class="dual-range-input" type="range" min="1" max="60" step="1" value="25" aria-label="Maximum wait seconds">
+                </div>
+              </div>
+
+              <div class="protection-card">
+                <label class="automation-switch-row" for="bingRandomRestToggle">
+                  <div class="qol-info">
+                    <div class="qol-title">Random Rest</div>
+                    <div class="qol-desc">Pause automation randomly during a search run for more natural pacing.</div>
+                  </div>
+                  <span class="switch">
+                    <input id="bingRandomRestToggle" type="checkbox">
+                    <span class="slider"></span>
+                  </span>
+                </label>
+
+                <div id="bingRandomRestBox" class="fp-custom-panel" hidden>
+                  <div>
+                    <div class="automation-slider-header">
+                      <div class="qol-info">
+                        <div class="qol-title">Rest Time</div>
+                        <div class="qol-desc">Random rest duration in minutes (1–15m).</div>
+                      </div>
+                      <span id="bingRestTimeRangeValue" class="count-pill">5–10m</span>
+                    </div>
+                    <div class="dual-range-wrap">
+                      <div class="dual-range-track"></div>
+                      <div id="bingRestTimeRangeFill" class="dual-range-fill"></div>
+                      <input id="bingRestTimeMinSlider" class="dual-range-input" type="range" min="1" max="15" step="1" value="5" aria-label="Minimum rest minutes">
+                      <input id="bingRestTimeMaxSlider" class="dual-range-input" type="range" min="1" max="15" step="1" value="10" aria-label="Maximum rest minutes">
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="automation-slider-header">
+                      <div class="qol-info">
+                        <div class="qol-title">Rest Count</div>
+                        <div class="qol-desc">Random number of rests taken per run (1–4).</div>
+                      </div>
+                      <span id="bingRestCountRangeValue" class="count-pill">1–2</span>
+                    </div>
+                    <div class="dual-range-wrap">
+                      <div class="dual-range-track"></div>
+                      <div id="bingRestCountRangeFill" class="dual-range-fill"></div>
+                      <input id="bingRestCountMinSlider" class="dual-range-input" type="range" min="1" max="4" step="1" value="1" aria-label="Minimum rest count">
+                      <input id="bingRestCountMaxSlider" class="dual-range-input" type="range" min="1" max="4" step="1" value="2" aria-label="Maximum rest count">
+                    </div>
+                  </div>
+
+                  <label class="automation-switch-row" for="bingRestClickLinksToggle">
+                    <div class="qol-info">
+                      <div class="qol-title">Open Extra Links During Rest</div>
+                      <div class="qol-desc">Randomly open additional search result links inside the page during each rest.</div>
+                    </div>
+                    <span class="switch">
+                      <input id="bingRestClickLinksToggle" type="checkbox">
+                      <span class="slider"></span>
+                    </span>
+                  </label>
                 </div>
               </div>
 
@@ -569,7 +630,7 @@
           <div class="about-identity">
             <div class="about-name-row">
               <h1 id="aboutAppName">MultiTools</h1>
-              <span id="aboutVersionBadge" class="about-version">v1.0.0</span>
+              <span id="aboutVersionBadge" class="about-version"></span>
             </div>
             <p class="about-byline">by <a id="aboutAuthor" href="https://github.com/vthiep2412" target="_blank" rel="noopener noreferrer">vthiep2412</a></p>
           </div>
@@ -598,6 +659,40 @@
           </div>
 
           <div class="about-divider" aria-hidden="true"></div>
+
+          <div class="about-backup-card">
+            <div class="about-backup-header">
+              <div class="about-exp-copy">
+                <span class="qol-title">Updates</span>
+                <span id="updateStatusSummary" class="qol-desc">Check GitHub Releases for newer versions.</span>
+              </div>
+              <div class="about-backup-actions">
+                <a id="viewReleaseLink" class="row-btn row-btn-link" href="https://github.com/vthiep2412/MultiTools/releases" target="_blank" rel="noopener noreferrer">
+                  <span>Release</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 17L17 7"></path>
+                    <path d="M7 7h10v10"></path>
+                  </svg>
+                </a>
+                <button id="checkUpdatesBtn" type="button" class="row-btn">Check</button>
+              </div>
+            </div>
+            <div id="updateVersionStrip" class="update-version-strip">
+              <div class="update-version-pills">
+                <span class="update-ver-pill">
+                  <span class="update-ver-label">Current</span>
+                  <strong id="updateCurrentVer" class="update-ver-value"></strong>
+                </span>
+                <span id="updateArrowIcon" class="update-ver-arrow" aria-hidden="true" hidden>&rarr;</span>
+                <span id="updateAvailablePill" class="update-ver-pill" hidden>
+                  <span id="updateAvailableLabel" class="update-ver-label">Available</span>
+                  <strong id="updateAvailableVer" class="update-ver-value"></strong>
+                </span>
+              </div>
+              <button id="openUpdateModalBtn" type="button" class="row-btn primary" hidden>Download Update</button>
+            </div>
+            <div id="updateNotice" class="about-backup-notice" hidden></div>
+          </div>
 
           <div class="about-backup-card">
             <div class="about-backup-header">
