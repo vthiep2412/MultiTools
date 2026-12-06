@@ -1890,7 +1890,6 @@ async function runUpdateCheck({ force = false } = {}) {
         nextState.latestVersion &&
         stored.notifiedUpdateVersion !== nextState.latestVersion
       ) {
-        await chrome.storage.local.set({ notifiedUpdateVersion: nextState.latestVersion });
         try {
           await chrome.notifications.create(UPDATE_NOTIFICATION_ID, {
             type: 'basic',
@@ -1898,6 +1897,7 @@ async function runUpdateCheck({ force = false } = {}) {
             title: 'Multitools Update Available',
             message: `Version v${nextState.latestVersion} is ready. Open Settings -> About to download the CRX.`
           });
+          await chrome.storage.local.set({ notifiedUpdateVersion: nextState.latestVersion });
         } catch {
           // Ignore if notifications are unavailable.
         }
@@ -1913,12 +1913,13 @@ async function runUpdateCheck({ force = false } = {}) {
     }
   })();
 
-  updateCheckInFlight = task.finally(() => {
-    if (updateCheckInFlight === task) {
+  const inFlight = task.finally(() => {
+    if (updateCheckInFlight === inFlight) {
       updateCheckInFlight = null;
     }
   });
-  return updateCheckInFlight;
+  updateCheckInFlight = inFlight;
+  return inFlight;
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {

@@ -1253,6 +1253,7 @@ function openUpdateModal(state) {
   if (!state?.latestVersion) return;
 
   const currentVersionLabel = formatCurrentVersion();
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const crxUrl =
     state.crxUrl ||
     state.downloadUrl ||
@@ -1269,6 +1270,7 @@ function openUpdateModal(state) {
 
   const card = document.createElement('div');
   card.className = 'confirm-card update-modal-card';
+  card.tabIndex = -1;
 
   const header = document.createElement('div');
   header.className = 'update-modal-header';
@@ -1504,9 +1506,34 @@ function openUpdateModal(state) {
     }
   };
 
+  const getFocusableElements = () =>
+    Array.from(
+      card.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter((el) => !el.hidden && !el.closest('[hidden]'));
+
   const handleKeyDown = (event) => {
     if (event.key === 'Escape') {
       close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const focusables = getFocusableElements();
+    if (!focusables.length) {
+      event.preventDefault();
+      card.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !card.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !card.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
     }
   };
 
@@ -1514,6 +1541,9 @@ function openUpdateModal(state) {
     chrome.downloads.onChanged.removeListener(handleDownloadChanged);
     document.removeEventListener('keydown', handleKeyDown);
     backdrop.remove();
+    if (previousFocus && previousFocus.isConnected) {
+      previousFocus.focus();
+    }
   };
 
   chrome.downloads.onChanged.addListener(handleDownloadChanged);
@@ -1526,6 +1556,7 @@ function openUpdateModal(state) {
   card.append(header, versionRow, optionsGrid, statusBox, stepsBox);
   backdrop.appendChild(card);
   document.body.appendChild(backdrop);
+  closeBtn.focus();
 }
 
 checkUpdatesBtn.addEventListener('click', async () => {

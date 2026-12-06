@@ -117,14 +117,25 @@ function main() {
   }
 
   fs.mkdirSync(DIST_DIR, { recursive: true });
-  const tempZipPath = `${ZIP_PATH}.tmp`;
+  const tempDir = fs.mkdtempSync(path.join(DIST_DIR, '.pack-'));
+  const tempZipPath = path.join(tempDir, 'Multitools.zip');
   const entries = [...RUNTIME_FILES, ...RUNTIME_DIRS];
-  if (process.platform === 'win32') {
-    execFileSync('tar.exe', ['-a', '-cf', tempZipPath, ...entries], { cwd: ROOT_DIR, stdio: 'inherit' });
-  } else {
-    execFileSync('zip', ['-r', '-q', tempZipPath, ...entries], { cwd: ROOT_DIR, stdio: 'inherit' });
+  try {
+    if (process.platform === 'win32') {
+      execFileSync('tar.exe', ['--format=zip', '-cf', tempZipPath, ...entries], {
+        cwd: ROOT_DIR,
+        stdio: 'inherit'
+      });
+    } else {
+      execFileSync('zip', ['-r', '-q', tempZipPath, ...entries], {
+        cwd: ROOT_DIR,
+        stdio: 'inherit'
+      });
+    }
+    fs.renameSync(tempZipPath, ZIP_PATH);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
-  fs.renameSync(tempZipPath, ZIP_PATH);
 
   const zipBuffer = fs.readFileSync(ZIP_PATH);
   const { crxBuffer, extensionId } = buildCrx3Buffer(zipBuffer, privateKeyPem);
