@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).screenNormalize = true;
+(globalThis.__k9c = globalThis.__k9c || {}).screenNormalize = true;

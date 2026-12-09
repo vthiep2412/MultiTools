@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).webglNormalize = true;
+(globalThis.__k9c = globalThis.__k9c || {}).webglNormalize = true;

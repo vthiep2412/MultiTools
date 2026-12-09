@@ -121,15 +121,14 @@
         iframe = document.createElement('iframe');
         iframe.name = frameName;
         iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-        iframe.style.width = '100%';
-        iframe.style.height = '600px';
+        iframe.style.cssText =
+          'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
         randLink.parentElement.appendChild(iframe);
       }
       randLink.target = frameName;
       randLink.click();
       return true;
-    } catch (e) {
-      console.error(e);
+    } catch {
       return false;
     }
   }

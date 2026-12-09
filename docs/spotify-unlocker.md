@@ -24,9 +24,9 @@ The worker registers a dynamic content script through `chrome.scripting.register
 
 `world: 'MAIN'` is required: the script must reach page-level APIs such as `documentPictureInPicture`, which are not visible from the isolated world.
 
-Turning the toggle on also injects the same file into Spotify tabs that are already open, so you do not have to reload them. Turning it off unregisters the script and injects a call to `window.__multitoolsSpotifyUnlocker.disable()` into open Spotify tabs.
+Turning the toggle on also injects the same file into Spotify tabs that are already open, so you do not have to reload them. Turning it off unregisters the script and injects a call to the controller's `disable()` into open Spotify tabs.
 
-The page keeps a single controller at `window.__multitoolsSpotifyUnlocker`. Re-injecting calls `enable()` on it instead of creating a second copy, so observers cannot stack up.
+The page keeps a single controller on `window` (under an internal, unbranded key). Re-injecting calls `enable()` on it instead of creating a second copy, so observers cannot stack up.
 
 ## What it hides
 

@@ -2,7 +2,7 @@
  * Isolated-world YouTube Shorts and Watch seek, frame-step, and Shorts spacebar controls.
  */
 (() => {
-  const GUARD_SYM = Symbol.for('multitools.youtubeControls');
+  const GUARD_SYM = Symbol.for('kq7z.y');
   const seededCfg =
     globalThis.__mtYtCfg && typeof globalThis.__mtYtCfg === 'object'
       ? { ...globalThis.__mtYtCfg }

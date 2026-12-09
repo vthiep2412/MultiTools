@@ -701,7 +701,7 @@ async function syncSpotifyUnlocker(enabled) {
         target: { tabId: tab.id },
         world: 'MAIN',
         func: () => {
-          window.__multitoolsSpotifyUnlocker?.disable?.();
+          window.__sk9?.disable?.();
         }
       });
     } catch {
@@ -1055,14 +1055,14 @@ async function markTabFrozen(tab) {
       func: (href) => {
         if (!document.title.startsWith('❄ ')) {
           document.title = `❄ ${document.title}`;
-          window.__mtFrozenTitleApplied = true;
+          window.__kfa = true;
         }
         if (!href) return;
         const head = document.head || document.documentElement;
         if (!head) return;
-        if (!window.__mtSavedIcons) {
+        if (!window.__kfi) {
           const existing = [...document.querySelectorAll('link[rel*="icon"]')];
-          window.__mtSavedIcons = existing.map((el) => ({
+          window.__kfi = existing.map((el) => ({
             rel: el.getAttribute('rel') || 'icon',
             type: el.getAttribute('type') || '',
             sizes: el.getAttribute('sizes') || '',
@@ -1072,14 +1072,14 @@ async function markTabFrozen(tab) {
             el.remove();
           }
         }
-        for (const el of document.querySelectorAll('link[data-mt-frozen-icon]')) {
+        for (const el of document.querySelectorAll('link[data-kfi]')) {
           el.remove();
         }
         const iconLink = document.createElement('link');
         iconLink.rel = 'icon';
         iconLink.type = 'image/png';
         iconLink.href = href;
-        iconLink.setAttribute('data-mt-frozen-icon', '1');
+        iconLink.setAttribute('data-kfi', '1');
         head.appendChild(iconLink);
       },
       args: [dataUrl]
@@ -1101,18 +1101,18 @@ async function restoreTabAfterUnfreeze(tabId) {
     await chrome.scripting.executeScript({
       target: { tabId },
       func: () => {
-        if (window.__mtFrozenTitleApplied && document.title.startsWith('❄ ')) {
+        if (window.__kfa && document.title.startsWith('❄ ')) {
           document.title = document.title.slice(2);
         }
-        delete window.__mtFrozenTitleApplied;
+        delete window.__kfa;
 
         const head = document.head || document.documentElement;
-        for (const el of document.querySelectorAll('link[data-mt-frozen-icon]')) {
+        for (const el of document.querySelectorAll('link[data-kfi]')) {
           el.remove();
         }
-        if (head && Array.isArray(window.__mtSavedIcons)) {
-          const list = window.__mtSavedIcons.length > 0
-            ? window.__mtSavedIcons
+        if (head && Array.isArray(window.__kfi)) {
+          const list = window.__kfi.length > 0
+            ? window.__kfi
             : [{ rel: 'icon', type: '', sizes: '', href: '/favicon.ico' }];
           for (const item of list) {
             if (!item.href) continue;
@@ -1124,7 +1124,7 @@ async function restoreTabAfterUnfreeze(tabId) {
             head.appendChild(link);
           }
         }
-        delete window.__mtSavedIcons;
+        delete window.__kfi;
       }
     });
   } catch {

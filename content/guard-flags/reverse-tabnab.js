@@ -1,1 +1,1 @@
-(globalThis.__mtGuardFlags=globalThis.__mtGuardFlags||{}).reverseTabnab=true;
+(globalThis.__k9g=globalThis.__k9g||{}).reverseTabnab=true;

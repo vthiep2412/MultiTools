@@ -1,7 +1,7 @@
 (() => {
-  const STYLE_ID = 'spotify-pip-hide-premium';
-  const HIDDEN_ATTR = 'data-spotify-cleaner-hidden';
-  const CONTROLLER_KEY = '__multitoolsSpotifyUnlocker';
+  const STYLE_ID = 'sk9s';
+  const HIDDEN_ATTR = 'data-sk9';
+  const CONTROLLER_KEY = '__sk9';
 
   if (window[CONTROLLER_KEY]) {
     window[CONTROLLER_KEY].enable();
@@ -167,6 +167,11 @@
     }
   };
 
-  window[CONTROLLER_KEY] = controller;
+  Object.defineProperty(window, CONTROLLER_KEY, {
+    value: controller,
+    configurable: true,
+    enumerable: false,
+    writable: true
+  });
   controller.enable();
 })();

@@ -1,1 +1,1 @@
-(globalThis.__mtGuardFlags=globalThis.__mtGuardFlags||{}).clickfix=true;
+(globalThis.__k9g=globalThis.__k9g||{}).clickfix=true;

@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).screenResolutionClamp = true;
+(globalThis.__k9c = globalThis.__k9c || {}).screenResolutionClamp = true;

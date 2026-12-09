@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).mediaDevicesMask = true;
+(globalThis.__k9c = globalThis.__k9c || {}).mediaDevicesMask = true;

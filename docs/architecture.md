@@ -54,7 +54,7 @@ Details that matter:
 
 ## QOL registration
 
-- **Spotify Unlocker** — `chrome.scripting.registerContentScripts` registers id `spotify-unlocker` with `matches: ['https://open.spotify.com/*']`, `runAt: 'document_start'`, and `world: 'MAIN'`. Toggling also injects the same file into already-open Spotify tabs, and on disable injects a call to `window.__multitoolsSpotifyUnlocker.disable()` so open players return to normal. The toggle is applied at startup and on change through `enqueueQolSync`, which serializes calls with `qolSyncQueue`.
+- **Spotify Unlocker** — `chrome.scripting.registerContentScripts` registers id `spotify-unlocker` with `matches: ['https://open.spotify.com/*']`, `runAt: 'document_start'`, and `world: 'MAIN'`. Toggling also injects the same file into already-open Spotify tabs, and on disable injects a call to the controller's `disable()` so open players return to normal. The toggle is applied at startup and on change through `enqueueQolSync`, which serializes calls with `qolSyncQueue`.
 - **Tab Freeze** — `syncTabFreezeMenu` clears all context menus and recreates one item, id `freeze-this-tab`, title **Unload This Tab**, on `action` and (when supported) `tab` contexts. `chrome.contextMenus.ContextType.TAB` is feature-detected because not every Chromium build exposes it.
 
 ## Navigation guard

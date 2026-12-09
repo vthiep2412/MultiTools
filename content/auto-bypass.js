@@ -4,7 +4,7 @@
  * - Non-intrusive Shadow DOM banner on other sites when strong block/paywall signals match.
  */
 (() => {
-  const GUARD_SYM = Symbol.for('multitools.autoBypass');
+  const GUARD_SYM = Symbol.for('kq7z.b');
   if (globalThis[GUARD_SYM]) return;
   Object.defineProperty(globalThis, GUARD_SYM, {
     value: true,
@@ -78,7 +78,6 @@
     if (!mountParent) return;
 
     const host = document.createElement('div');
-    host.setAttribute('data-multitools-bypass-banner', '1');
     const shadow = host.attachShadow({ mode: 'closed' });
 
     const dark = isDarkTheme();

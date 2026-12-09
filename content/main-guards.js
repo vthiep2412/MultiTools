@@ -1,21 +1,26 @@
 (() => {
-  const GUARD_KEY = '__multitoolsMainGuards';
-  if (globalThis[GUARD_KEY]) return;
-  globalThis[GUARD_KEY] = true;
+  const SEEN_SYM = Symbol.for('kq7z.m');
+  if (globalThis[SEEN_SYM]) return;
+  Object.defineProperty(globalThis, SEEN_SYM, {
+    value: true,
+    configurable: false,
+    enumerable: false,
+    writable: false
+  });
 
-  const PROMPT_EVENT = '__mt_guard_prompt__';
-  const DECISION_EVENT = '__mt_guard_decision__';
-  const CONFIG_EVENT = '__mt_guard_config__';
+  const PROMPT_EVENT = '__k9e1';
+  const DECISION_EVENT = '__k9e2';
+  const CONFIG_EVENT = '__k9e3';
 
   const flags = {
     clickfix: false,
     postMessageMode: 'off',
     reverseTabnab: false,
-    ...(globalThis.__mtGuardFlags || {})
+    ...(globalThis.__k9g || {})
   };
 
   try {
-    delete globalThis.__mtGuardFlags;
+    delete globalThis.__k9g;
   } catch {
     // Ignore non-configurable property.
   }
@@ -110,7 +115,7 @@
             payload: str
           });
           if (!allow) {
-            throw new DOMException('Blocked by Multitools ClickFix Guard.', 'NotAllowedError');
+            throw new DOMException('Blocked by browser security policy.', 'NotAllowedError');
           }
         }
         return nativeWriteText.call(this, str);
@@ -141,7 +146,7 @@
               payload: suspiciousText
             });
             if (!allow) {
-              throw new DOMException('Blocked by Multitools ClickFix Guard.', 'NotAllowedError');
+              throw new DOMException('Blocked by browser security policy.', 'NotAllowedError');
             }
           }
         }

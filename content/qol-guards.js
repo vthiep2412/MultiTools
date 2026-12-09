@@ -2,7 +2,7 @@
  * Isolated-world QOL input guards (Ctrl+S save, Ctrl+D favorite/bookmark, & mouse side-button navigation blockers).
  */
 (() => {
-  const GUARD_SYM = Symbol.for('multitools.qolGuards');
+  const GUARD_SYM = Symbol.for('kq7z.q');
   const seededCfg =
     globalThis.__mtQolCfg && typeof globalThis.__mtQolCfg === 'object'
       ? { ...globalThis.__mtQolCfg }

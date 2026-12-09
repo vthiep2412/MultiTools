@@ -1,9 +1,14 @@
 (() => {
-  const GUARD_KEY = '__multitoolsProtectionGuards';
-  if (globalThis[GUARD_KEY]) return;
-  globalThis[GUARD_KEY] = true;
+  const SEEN_SYM = Symbol.for('kq7z.p');
+  if (globalThis[SEEN_SYM]) return;
+  Object.defineProperty(globalThis, SEEN_SYM, {
+    value: true,
+    configurable: false,
+    enumerable: false,
+    writable: false
+  });
 
-  const SEED_EVENT = '__mt_fp_seed_sync__';
+  const SEED_EVENT = '__k9e4';
   const TWO_PART_TLDS = new Set([
     'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'net.uk',
     'com.au', 'net.au', 'org.au', 'edu.au',
@@ -13,9 +18,9 @@
     'co.kr', 'co.in', 'co.nz', 'co.za', 'com.tr'
   ]);
 
-  const PROMPT_EVENT = '__mt_guard_prompt__';
-  const DECISION_EVENT = '__mt_guard_decision__';
-  const CONFIG_EVENT = '__mt_guard_config__';
+  const PROMPT_EVENT = '__k9e1';
+  const DECISION_EVENT = '__k9e2';
+  const CONFIG_EVENT = '__k9e3';
 
   let protectionState = {
     fingerprintMode: 'standard',
@@ -203,7 +208,7 @@
     closeModal();
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-multitools-guard', 'modal');
+    host.setAttribute('data-k9', 'modal');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
     const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -739,7 +744,7 @@
 
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-multitools-guard', 'fullscreen-banner');
+    host.setAttribute('data-k9', 'fullscreen-banner');
     const shadow = host.attachShadow({ mode: 'closed' });
 
     const style = document.createElement('style');
@@ -826,7 +831,7 @@
   function mountTopWarningBanner({ attrName, titleText, summaryText, leaveLabel = 'Leave Page', onLeave }) {
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-multitools-guard', attrName);
+    host.setAttribute('data-k9', attrName);
     host.style.cssText = 'all:initial;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;width:min(720px,calc(100vw - 24px));';
     const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -1110,7 +1115,7 @@
 
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-multitools-guard', 'blob-overlay');
+    host.setAttribute('data-k9', 'blob-overlay');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
     const shadow = host.attachShadow({ mode: 'closed' });
 

@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).webrtcIpGuard = true;
+(globalThis.__k9c = globalThis.__k9c || {}).webrtcIpGuard = true;

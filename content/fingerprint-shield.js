@@ -1,12 +1,12 @@
 (() => {
-  const GUARD_SYM = Symbol.for('multitools.fpShield');
-  const cfg = globalThis.__mtFpCfg && typeof globalThis.__mtFpCfg === 'object'
-    ? { ...globalThis.__mtFpCfg }
+  const GUARD_SYM = Symbol.for('kq7z.f');
+  const cfg = globalThis.__k9c && typeof globalThis.__k9c === 'object'
+    ? { ...globalThis.__k9c }
     : {};
   try {
-    delete globalThis.__mtFpCfg;
+    delete globalThis.__k9c;
   } catch {
-    globalThis.__mtFpCfg = undefined;
+    globalThis.__k9c = undefined;
   }
 
   if (globalThis[GUARD_SYM]) return;
@@ -101,7 +101,7 @@
 
   let sessionSeed = null;
   let lockedDocSeed = null;
-  const SEED_EVENT = '__mt_fp_seed_sync__';
+  const SEED_EVENT = '__k9e4';
 
   const onSeedSync = (event) => {
     const incoming = event?.detail;

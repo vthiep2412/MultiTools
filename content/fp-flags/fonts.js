@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).fontRestrict = true;
+(globalThis.__k9c = globalThis.__k9c || {}).fontRestrict = true;

@@ -1,1 +1,1 @@
-(globalThis.__mtGuardFlags=globalThis.__mtGuardFlags||{}).postMessageMode='silent';
+(globalThis.__k9g=globalThis.__k9g||{}).postMessageMode='silent';

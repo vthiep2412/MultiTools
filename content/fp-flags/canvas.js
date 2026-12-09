@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).canvasFarble = true;
+(globalThis.__k9c = globalThis.__k9c || {}).canvasFarble = true;

@@ -1,6 +1,12 @@
 (() => {
-  if (window.__multitoolsExtraAntiTracking) return;
-  window.__multitoolsExtraAntiTracking = true;
+  const SEEN_SYM = Symbol.for('kq7z.a');
+  if (globalThis[SEEN_SYM]) return;
+  Object.defineProperty(globalThis, SEEN_SYM, {
+    value: true,
+    configurable: false,
+    enumerable: false,
+    writable: false
+  });
 
   const targetWin = window;
   const targetDoc = targetWin.document;

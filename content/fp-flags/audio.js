@@ -1,1 +1,1 @@
-(globalThis.__mtFpCfg = globalThis.__mtFpCfg || {}).audioFarble = true;
+(globalThis.__k9c = globalThis.__k9c || {}).audioFarble = true;
