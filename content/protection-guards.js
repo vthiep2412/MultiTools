@@ -8,19 +8,40 @@
     writable: false
   });
 
-  const SEED_EVENT = '__k9e4';
-  const TWO_PART_TLDS = new Set([
-    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'net.uk',
-    'com.au', 'net.au', 'org.au', 'edu.au',
-    'co.jp', 'ne.jp', 'or.jp', 'ac.jp',
-    'com.vn', 'net.vn', 'org.vn', 'edu.vn', 'gov.vn',
-    'com.br', 'com.mx', 'com.cn', 'com.tw', 'com.hk', 'com.sg',
-    'co.kr', 'co.in', 'co.nz', 'co.za', 'com.tr'
-  ]);
+  function randHex(bytes = 8) {
+    const buf = new Uint8Array(bytes);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
 
-  const PROMPT_EVENT = '__k9e1';
-  const DECISION_EVENT = '__k9e2';
-  const CONFIG_EVENT = '__k9e3';
+  const PROMPT_EVENT = `_${randHex(6)}`;
+  const DECISION_EVENT = `_${randHex(6)}`;
+  const CONFIG_EVENT = `_${randHex(6)}`;
+  const SEED_EVENT = `_${randHex(6)}`;
+  const BRIDGE_AUTH = randHex(16);
+
+  if (document.documentElement) {
+    document.documentElement.setAttribute('data-__fsb', SEED_EVENT);
+    document.documentElement.setAttribute(
+      'data-__mgb',
+      JSON.stringify({ p: PROMPT_EVENT, d: DECISION_EVENT, c: CONFIG_EVENT, k: BRIDGE_AUTH })
+    );
+    const clearBootAttrs = () => {
+      document.documentElement?.removeAttribute('data-__fsb');
+      document.documentElement?.removeAttribute('data-__mgb');
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', clearBootAttrs, { once: true });
+    } else {
+      setTimeout(clearBootAttrs, 0);
+    }
+  }
+  document.dispatchEvent(new CustomEvent('__fsb_init', { detail: { s: SEED_EVENT } }));
+  document.dispatchEvent(
+    new CustomEvent('__mgb_init', {
+      detail: { p: PROMPT_EVENT, d: DECISION_EVENT, c: CONFIG_EVENT, k: BRIDGE_AUTH }
+    })
+  );
 
   let protectionState = {
     fingerprintMode: 'standard',
@@ -61,13 +82,23 @@
     }).catch(() => {});
   }
 
+  const TWO_PART_TLDS = new Set([
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'net.uk',
+    'com.au', 'net.au', 'org.au', 'edu.au',
+    'co.jp', 'ne.jp', 'or.jp', 'ac.jp',
+    'com.vn', 'net.vn', 'org.vn', 'edu.vn', 'gov.vn',
+    'com.br', 'com.mx', 'com.cn', 'com.tw', 'com.hk', 'com.sg',
+    'co.kr', 'co.in', 'co.nz', 'co.za', 'com.tr'
+  ]);
+
   function syncMainGuardConfig() {
     const allowed = isCurrentSiteAllowlisted();
     document.dispatchEvent(new CustomEvent(CONFIG_EVENT, {
       detail: {
         clickfix: !allowed && protectionState.clickfixGuard,
         postMessageMode: allowed ? 'off' : protectionState.postMessageGuardMode,
-        reverseTabnab: !allowed && protectionState.reverseTabnabGuard
+        reverseTabnab: !allowed && protectionState.reverseTabnabGuard,
+        auth: BRIDGE_AUTH
       }
     }));
   }
@@ -208,7 +239,6 @@
     closeModal();
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-k9', 'modal');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
     const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -744,7 +774,6 @@
 
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-k9', 'fullscreen-banner');
     const shadow = host.attachShadow({ mode: 'closed' });
 
     const style = document.createElement('style');
@@ -828,10 +857,9 @@
   });
 
   // --- Shared Top Alert Banner Helper (OAuth & Background Redirect) ---
-  function mountTopWarningBanner({ attrName, titleText, summaryText, leaveLabel = 'Leave Page', onLeave }) {
+  function mountTopWarningBanner({ titleText, summaryText, leaveLabel = 'Leave Page', onLeave }) {
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-k9', attrName);
     host.style.cssText = 'all:initial;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;width:min(720px,calc(100vw - 24px));';
     const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -911,7 +939,7 @@
 
   // --- MAIN World Prompt Bridge (#1 ClickFix & #5 Wildcard postMessage Modal) ---
   function sendMainDecision(id, allow) {
-    document.dispatchEvent(new CustomEvent(DECISION_EVENT, { detail: { id, allow } }));
+    document.dispatchEvent(new CustomEvent(DECISION_EVENT, { detail: { id, allow, auth: BRIDGE_AUTH } }));
   }
 
   document.addEventListener(PROMPT_EVENT, (event) => {
@@ -1064,7 +1092,6 @@
     if (oauthBannerHost && document.contains(oauthBannerHost)) return;
 
     oauthBannerHost = mountTopWarningBanner({
-      attrName: 'oauth-banner',
       titleText: 'High-Privilege OAuth Access Requested',
       summaryText: `Before clicking Allow, verify you trust this app to: ${capabilities.join(' • ')}.`,
       leaveLabel: 'Cancel & Leave',
@@ -1115,7 +1142,6 @@
 
     const p = getUiPalette();
     const host = document.createElement('div');
-    host.setAttribute('data-k9', 'blob-overlay');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
     const shadow = host.attachShadow({ mode: 'closed' });
 
@@ -1297,7 +1323,6 @@
     if (!protectionState.reverseTabnabGuard || isCurrentSiteAllowlisted()) return;
     if (bgRedirectBannerHost) bgRedirectBannerHost.remove();
     bgRedirectBannerHost = mountTopWarningBanner({
-      attrName: 'bg-redirect-banner',
       titleText: 'Background Tab Redirected',
       summaryText: `This tab was navigated from ${message.fromOrigin || 'another site'} to ${location.hostname} while inactive. Verify this is not a spoofed login page.`,
       leaveLabel: 'Go Back',

@@ -1,17 +1,4 @@
 (() => {
-  const SEEN_SYM = Symbol.for('kq7z.m');
-  if (globalThis[SEEN_SYM]) return;
-  Object.defineProperty(globalThis, SEEN_SYM, {
-    value: true,
-    configurable: false,
-    enumerable: false,
-    writable: false
-  });
-
-  const PROMPT_EVENT = '__k9e1';
-  const DECISION_EVENT = '__k9e2';
-  const CONFIG_EVENT = '__k9e3';
-
   const flags = {
     clickfix: false,
     postMessageMode: 'off',
@@ -28,6 +15,7 @@
   const NativeCustomEvent = globalThis.CustomEvent;
   const nativeDispatch = EventTarget.prototype.dispatchEvent;
   const nativeAddEventListener = EventTarget.prototype.addEventListener;
+  const nativeRemoveEventListener = EventTarget.prototype.removeEventListener;
   const nativeFnToString = Function.prototype.toString;
   const maskedFns = new WeakMap();
 
@@ -37,18 +25,28 @@
     return fn;
   }
 
-  const wrappedToString = function toString() {
-    if (maskedFns.has(this)) return maskedFns.get(this);
-    return nativeFnToString.call(this);
-  };
+  const wrappedToString = ({
+    toString() {
+      if (maskedFns.has(this)) return maskedFns.get(this);
+      return nativeFnToString.call(this);
+    }
+  }).toString;
   maskedFns.set(wrappedToString, 'function toString() { [native code] }');
   try {
-    Function.prototype.toString = wrappedToString;
+    Object.defineProperty(Function.prototype, 'toString', {
+      value: wrappedToString,
+      configurable: true,
+      writable: true
+    });
   } catch {
     // Ignore if non-writable.
   }
 
   const pendingPrompts = new Map();
+  let promptEventName = null;
+  let decisionEventName = null;
+  let configEventName = null;
+  let bridgeAuth = null;
 
   function randomId() {
     const buf = new Uint8Array(16);
@@ -56,24 +54,54 @@
     return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  nativeAddEventListener.call(document, DECISION_EVENT, (event) => {
-    const detail = event?.detail;
-    if (!detail || typeof detail.id !== 'string') return;
-    const resolver = pendingPrompts.get(detail.id);
-    if (!resolver) return;
-    pendingPrompts.delete(detail.id);
-    resolver(Boolean(detail.allow));
-  }, true);
+  function bindBridge(ch) {
+    if (!ch || bridgeAuth || !ch.p || !ch.d || !ch.c || !ch.k) return;
+    promptEventName = ch.p;
+    decisionEventName = ch.d;
+    configEventName = ch.c;
+    bridgeAuth = ch.k;
 
-  nativeAddEventListener.call(document, CONFIG_EVENT, (event) => {
-    const detail = event?.detail;
-    if (!detail || typeof detail !== 'object') return;
-    if (typeof detail.clickfix === 'boolean') flags.clickfix = detail.clickfix;
-    if (typeof detail.postMessageMode === 'string') flags.postMessageMode = detail.postMessageMode;
-    if (typeof detail.reverseTabnab === 'boolean') flags.reverseTabnab = detail.reverseTabnab;
-  }, true);
+    nativeAddEventListener.call(document, decisionEventName, (event) => {
+      const detail = event?.detail;
+      if (!detail || detail.auth !== bridgeAuth || typeof detail.id !== 'string') return;
+      const resolver = pendingPrompts.get(detail.id);
+      if (!resolver) return;
+      pendingPrompts.delete(detail.id);
+      resolver(Boolean(detail.allow));
+    }, true);
+
+    nativeAddEventListener.call(document, configEventName, (event) => {
+      const detail = event?.detail;
+      if (!detail || typeof detail !== 'object' || detail.auth !== bridgeAuth) return;
+      if (typeof detail.clickfix === 'boolean') flags.clickfix = detail.clickfix;
+      if (typeof detail.postMessageMode === 'string') flags.postMessageMode = detail.postMessageMode;
+      if (typeof detail.reverseTabnab === 'boolean') flags.reverseTabnab = detail.reverseTabnab;
+    }, true);
+  }
+
+  const BOOT_ATTR = 'data-__mgb';
+  const BOOT_EVT = '__mgb_init';
+  const bootRaw = document.documentElement?.getAttribute?.(BOOT_ATTR);
+  if (bootRaw) {
+    document.documentElement.removeAttribute(BOOT_ATTR);
+    try {
+      bindBridge(JSON.parse(bootRaw));
+    } catch {
+      // Ignore malformed bootstrap payload.
+    }
+  } else {
+    const onBoot = (event) => {
+      const ch = event?.detail;
+      if (ch && ch.k) {
+        bindBridge(ch);
+        nativeRemoveEventListener.call(document, BOOT_EVT, onBoot, true);
+      }
+    };
+    nativeAddEventListener.call(document, BOOT_EVT, onBoot, true);
+  }
 
   function requestUserDecision(detail) {
+    if (!promptEventName) return Promise.resolve(false);
     return new Promise((resolve) => {
       const id = randomId();
       const timer = setTimeout(() => {
@@ -83,7 +111,7 @@
         clearTimeout(timer);
         resolve(allow);
       });
-      nativeDispatch.call(document, new NativeCustomEvent(PROMPT_EVENT, {
+      nativeDispatch.call(document, new NativeCustomEvent(promptEventName, {
         detail: { ...detail, id }
       }));
     });
@@ -107,51 +135,61 @@
     const nativeWrite = Clipboard.prototype.write;
 
     if (typeof nativeWriteText === 'function') {
-      Clipboard.prototype.writeText = maskAsNative(async function writeText(text) {
-        const str = String(text ?? '');
-        if (flags.clickfix && isSuspiciousClickfixPayload(str)) {
-          const allow = await requestUserDecision({
-            kind: 'clickfix',
-            payload: str
-          });
-          if (!allow) {
-            throw new DOMException('Blocked by browser security policy.', 'NotAllowedError');
+      Clipboard.prototype.writeText = maskAsNative(
+        ({
+          async writeText(text) {
+            const str = String(text ?? '');
+            if (flags.clickfix && isSuspiciousClickfixPayload(str)) {
+              const allow = await requestUserDecision({
+                kind: 'clickfix',
+                payload: str
+              });
+              if (!allow) {
+                throw new DOMException('Blocked by browser security policy.', 'NotAllowedError');
+              }
+            }
+            return nativeWriteText.call(this, str);
           }
-        }
-        return nativeWriteText.call(this, str);
-      }, 'writeText');
+        }).writeText,
+        'writeText'
+      );
     }
 
     if (typeof nativeWrite === 'function') {
-      Clipboard.prototype.write = maskAsNative(async function write(items) {
-        if (flags.clickfix && Array.isArray(items)) {
-          let suspiciousText = '';
-          for (const item of items) {
-            if (item && typeof item.getType === 'function' && item.types?.includes('text/plain')) {
-              try {
-                const blob = await item.getType('text/plain');
-                const txt = await blob.text();
-                if (isSuspiciousClickfixPayload(txt)) {
-                  suspiciousText = txt;
-                  break;
+      Clipboard.prototype.write = maskAsNative(
+        ({
+          async write(items) {
+            if (flags.clickfix && Array.isArray(items)) {
+              let suspiciousText = '';
+              for (const item of items) {
+                if (item && typeof item.getType === 'function' && item.types?.includes('text/plain')) {
+                  try {
+                    const blob = await item.getType('text/plain');
+                    const txt = await blob.text();
+                    if (isSuspiciousClickfixPayload(txt)) {
+                      suspiciousText = txt;
+                      break;
+                    }
+                  } catch {
+                    // Ignore unreadable clipboard item.
+                  }
                 }
-              } catch {
-                // Ignore unreadable clipboard item.
+              }
+              if (suspiciousText) {
+                const allow = await requestUserDecision({
+                  kind: 'clickfix',
+                  payload: suspiciousText
+                });
+                if (!allow) {
+                  throw new DOMException('Blocked by browser security policy.', 'NotAllowedError');
+                }
               }
             }
+            return nativeWrite.call(this, items);
           }
-          if (suspiciousText) {
-            const allow = await requestUserDecision({
-              kind: 'clickfix',
-              payload: suspiciousText
-            });
-            if (!allow) {
-              throw new DOMException('Blocked by browser security policy.', 'NotAllowedError');
-            }
-          }
-        }
-        return nativeWrite.call(this, items);
-      }, 'write');
+        }).write,
+        'write'
+      );
     }
   }
 
@@ -238,41 +276,46 @@
   }
 
   function wrapPostMessage(nativeFn) {
-    return maskAsNative(function postMessage(message, targetOriginOrOptions) {
-      const args = Array.from(arguments);
-      const mode = flags.postMessageMode;
-      const targetOrigin =
-        typeof targetOriginOrOptions === 'string'
-          ? targetOriginOrOptions
-          : targetOriginOrOptions?.targetOrigin;
+    return maskAsNative(
+      ({
+        postMessage(message, targetOriginOrOptions) {
+          const args = Array.from(arguments);
+          const mode = flags.postMessageMode;
+          const targetOrigin =
+            typeof targetOriginOrOptions === 'string'
+              ? targetOriginOrOptions
+              : targetOriginOrOptions?.targetOrigin;
 
-      if ((mode === 'silent' || mode === 'modal') && targetOrigin === '*') {
-        try {
-          const result = redactTokensInValue(message);
-          if (result.changed) {
-            if (mode === 'silent') {
-              const redactedArgs = args.slice();
-              redactedArgs[0] = result.value;
-              return nativeFn.apply(this, redactedArgs);
-            }
-            const targetWin = this;
-            requestUserDecision({
-              kind: 'postmessage',
-              preview: result.preview
-            }).then((allow) => {
-              if (allow) {
-                nativeFn.apply(targetWin, args);
+          if ((mode === 'silent' || mode === 'modal') && targetOrigin === '*') {
+            try {
+              const result = redactTokensInValue(message);
+              if (result.changed) {
+                if (mode === 'silent') {
+                  const redactedArgs = args.slice();
+                  redactedArgs[0] = result.value;
+                  return nativeFn.apply(this, redactedArgs);
+                }
+                const targetWin = this;
+                requestUserDecision({
+                  kind: 'postmessage',
+                  preview: result.preview
+                }).then((allow) => {
+                  if (allow) {
+                    nativeFn.apply(targetWin, args);
+                  }
+                });
+                return;
               }
-            });
-            return;
+            } catch {
+              // If inspection fails on exotic objects, fall through to native.
+            }
           }
-        } catch {
-          // If inspection fails on exotic objects, fall through to native.
-        }
-      }
 
-      return nativeFn.apply(this, args);
-    }, 'postMessage');
+          return nativeFn.apply(this, args);
+        }
+      }).postMessage,
+      'postMessage'
+    );
   }
 
   const nativeWinPostMessage = window.postMessage;
@@ -334,16 +377,21 @@
 
   const nativeWindowOpen = window.open;
   if (typeof nativeWindowOpen === 'function') {
-    window.open = maskAsNative(function open(url, target, features) {
-      let nextFeatures = features;
-      if (flags.reverseTabnab && isCrossOriginUrl(url)) {
-        const featStr = typeof features === 'string' ? features.trim() : '';
-        if (!/\bnoopener\b/i.test(featStr)) {
-          nextFeatures = featStr ? `${featStr},noopener` : 'noopener';
+    window.open = maskAsNative(
+      ({
+        open(url, target, features) {
+          let nextFeatures = features;
+          if (flags.reverseTabnab && isCrossOriginUrl(url)) {
+            const featStr = typeof features === 'string' ? features.trim() : '';
+            if (!/\bnoopener\b/i.test(featStr)) {
+              nextFeatures = featStr ? `${featStr},noopener` : 'noopener';
+            }
+          }
+          return nativeWindowOpen.call(this, url, target, nextFeatures);
         }
-      }
-      return nativeWindowOpen.call(this, url, target, nextFeatures);
-    }, 'open');
+      }).open,
+      'open'
+    );
   }
 
   nativeAddEventListener.call(document, 'click', (event) => {

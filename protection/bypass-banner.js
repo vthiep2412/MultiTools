@@ -36,8 +36,8 @@ if (!validTarget) {
 }
 
 openBypassBtn.addEventListener('click', () => {
-  if (!validTarget || !globalThis.__mtBypassRules) return;
-  window.location.replace(globalThis.__mtBypassRules.buildRemovePaywallUrl(targetUrl));
+  if (!validTarget || !globalThis.__k9r) return;
+  window.location.replace(globalThis.__k9r.buildRemovePaywallUrl(targetUrl));
 });
 
 ignoreRetryBtn.addEventListener('click', async () => {

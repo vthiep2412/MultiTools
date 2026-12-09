@@ -4,13 +4,13 @@
 (() => {
   const GUARD_SYM = Symbol.for('kq7z.y');
   const seededCfg =
-    globalThis.__mtYtCfg && typeof globalThis.__mtYtCfg === 'object'
-      ? { ...globalThis.__mtYtCfg }
+    globalThis.__k9y && typeof globalThis.__k9y === 'object'
+      ? { ...globalThis.__k9y }
       : {};
   try {
-    delete globalThis.__mtYtCfg;
+    delete globalThis.__k9y;
   } catch {
-    globalThis.__mtYtCfg = undefined;
+    globalThis.__k9y = undefined;
   }
 
   if (globalThis[GUARD_SYM]) return;

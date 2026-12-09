@@ -1,6 +1,7 @@
 (() => {
-  if (window.__multitoolsBingAutomateLoaded) return;
-  window.__multitoolsBingAutomateLoaded = true;
+  const LOADED_SYM = Symbol.for('kq7z.ba');
+  if (globalThis[LOADED_SYM]) return;
+  globalThis[LOADED_SYM] = true;
 
   let aborted = false;
   const activeTimeouts = new Set();
@@ -94,8 +95,19 @@
     return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
   }
 
-  function openRandomSearchLinkInIframe(isMobile, frameName = 'randLinkFrame', usedLinks = null) {
+  const frameNames = new Map();
+  function getRandomFrameName(slot) {
+    if (!frameNames.has(slot)) {
+      const buf = new Uint8Array(6);
+      crypto.getRandomValues(buf);
+      frameNames.set(slot, `f_${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`);
+    }
+    return frameNames.get(slot);
+  }
+
+  function openRandomSearchLinkInIframe(isMobile, frameSlot = 'main', usedLinks = null) {
     try {
+      const frameName = getRandomFrameName(frameSlot);
       let searchLinks = isMobile
         ? document.querySelectorAll('.b_algoheader > a')
         : document.querySelectorAll('li.b_algo h2 a');
@@ -125,8 +137,14 @@
           'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
         randLink.parentElement.appendChild(iframe);
       }
+      const prevTarget = randLink.getAttribute('target');
       randLink.target = frameName;
       randLink.click();
+      if (prevTarget === null) {
+        randLink.removeAttribute('target');
+      } else {
+        randLink.setAttribute('target', prevTarget);
+      }
       return true;
     } catch {
       return false;
@@ -335,7 +353,7 @@
                   const delay = minAt + Math.floor(Math.random() * (maxAt - minAt + 1));
                   trackTimeout(() => {
                     if (!aborted) {
-                      openRandomSearchLinkInIframe(isMobile, 'restRandLinkFrame', usedRestLinks);
+                      openRandomSearchLinkInIframe(isMobile, 'rest', usedRestLinks);
                     }
                   }, delay);
                 }
@@ -343,7 +361,7 @@
             } else {
               saveRuntime({ nextTurnAt: Date.now() + waitMs });
               if (config.openRandomLink) {
-                openRandomSearchLinkInIframe(isMobile, 'randLinkFrame');
+                openRandomSearchLinkInIframe(isMobile, 'main');
               }
             }
 

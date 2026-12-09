@@ -26,14 +26,14 @@ The worker registers a dynamic content script through `chrome.scripting.register
 
 Turning the toggle on also injects the same file into Spotify tabs that are already open, so you do not have to reload them. Turning it off unregisters the script and injects a call to the controller's `disable()` into open Spotify tabs.
 
-The page keeps a single controller on `window` (under an internal, unbranded key). Re-injecting calls `enable()` on it instead of creating a second copy, so observers cannot stack up.
+The page avoids adding persistent `window` properties and coordinates re-injection and disabling through an internal event listener. Re-injecting calls `enable()` on the active controller instead of creating a second copy, so observers cannot stack up.
 
 ## What it hides
 
 Two mechanisms run on every target document:
 
-1. **Class rule.** A `<style>` element with id `spotify-pip-hide-premium` sets `display: none !important` on `._MzIqkUqvXnFzs6PC5GL`. It is injected once per document and reused.
-2. **Text match.** Elements whose `<span>` contains `You discovered a Premium feature` are hidden by walking two parents up and setting `display: none !important` on that container. The hidden element is tagged `data-spotify-cleaner-hidden="true"` so it is only touched once.
+1. **Class rule.** An unbranded `<style>` element sets `display: none !important` on `._MzIqkUqvXnFzs6PC5GL`. It is injected once per document and tracked in an internal `Set`.
+2. **Text match.** Elements whose `<span>` contains `You discovered a Premium feature` are hidden by walking two parents up and setting `display: none !important` on that container. Each hidden element is tracked in an internal `Map` (storing its prior `display` value) so it is only touched once without adding DOM attributes.
 
 An `MutationObserver` watches `document.documentElement` with `childList: true, subtree: true`, so overlays that appear after navigation or client-side route changes are caught. The first pass runs 100 ms after the script starts, or 100 ms after `DOMContentLoaded` if the document is still loading.
 
@@ -45,14 +45,14 @@ Spotify uses the Document Picture-in-Picture API, which creates a separate docum
 - Listens for the `enter` event on `documentPictureInPicture` and cleans each new PiP document.
 - Wraps `documentPictureInPicture.requestWindow` so windows created by the page are cleaned even if the `enter` listener is missed.
 
-Styles and hidden attributes are applied per document, and `disable()` restores every document it touched.
+Styles and element hiding are applied per document without DOM attributes, and `disable()` restores every document it touched.
 
 ## Turning it off
 
 `disable()` does three things in each tracked document:
 
 - Removes the injected `<style>`.
-- Removes `data-spotify-cleaner-hidden` and clears the inline `display` property from every element it hid.
+- Restores the original inline `display` property on every element it hid.
 - Disconnects all `MutationObserver` instances.
 
 Closed PiP documents are skipped; restoring them is unnecessary because the document no longer exists.

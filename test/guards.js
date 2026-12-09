@@ -82,7 +82,9 @@
     try {
       await fsCard.requestFullscreen();
       setTimeout(() => {
-        const banner = document.querySelector('[data-k9="fullscreen-banner"]');
+        const banner = Array.from(fsCard.children).find(
+          (el) => el.tagName === 'DIV' && !el.id && !el.className && el.childElementCount === 0
+        );
         if (banner) {
           fsLog.textContent = 'PASS: Fullscreen Login Spoof warning bar appeared.';
           window.MTTest.setStatus('fullscreen-login', 'pass');

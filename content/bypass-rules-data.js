@@ -245,7 +245,7 @@
     return { action: 'none', reason: '', isListed };
   }
 
-  globalThis.__mtBypassRules = {
+  globalThis.__k9r = {
     REMOVEPAYWALL_SEARCH_BASE,
     EXTENDED_ARTICLE_DOMAINS,
     SILENT_NETWORK_ERRORS,

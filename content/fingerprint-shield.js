@@ -1,5 +1,4 @@
 (() => {
-  const GUARD_SYM = Symbol.for('kq7z.f');
   const cfg = globalThis.__k9c && typeof globalThis.__k9c === 'object'
     ? { ...globalThis.__k9c }
     : {};
@@ -8,14 +7,6 @@
   } catch {
     globalThis.__k9c = undefined;
   }
-
-  if (globalThis[GUARD_SYM]) return;
-  Object.defineProperty(globalThis, GUARD_SYM, {
-    value: true,
-    configurable: false,
-    enumerable: false,
-    writable: false
-  });
 
   const nativeStringMap = new WeakMap();
   const origToString = Function.prototype.toString;
@@ -29,12 +20,17 @@
     return fn;
   }
 
-  const wrappedToString = markNative(function toString() {
-    if (nativeStringMap.has(this)) {
-      return nativeStringMap.get(this);
-    }
-    return origToString.call(this);
-  }, 'toString');
+  const wrappedToString = markNative(
+    ({
+      toString() {
+        if (nativeStringMap.has(this)) {
+          return nativeStringMap.get(this);
+        }
+        return origToString.call(this);
+      }
+    }).toString,
+    'toString'
+  );
 
   try {
     Object.defineProperty(Function.prototype, 'toString', {
@@ -50,7 +46,17 @@
     if (!proto) return;
     const desc = Object.getOwnPropertyDescriptor(proto, prop);
     if (desc && desc.configurable === false) return;
-    const wrapped = markNative(getterFn, `get ${prop}`);
+    const wrapped = markNative(
+      Object.getOwnPropertyDescriptor(
+        {
+          get [prop]() {
+            return getterFn.call(this);
+          }
+        },
+        prop
+      ).get,
+      `get ${prop}`
+    );
     try {
       Object.defineProperty(proto, prop, {
         get: wrapped,
@@ -101,16 +107,37 @@
 
   let sessionSeed = null;
   let lockedDocSeed = null;
-  const SEED_EVENT = '__k9e4';
+  let seedEventName = null;
+  const BOOT_ATTR = 'data-__fsb';
+  const BOOT_EVT = '__fsb_init';
 
-  const onSeedSync = (event) => {
-    const incoming = event?.detail;
-    if (typeof incoming === 'string' && incoming.length > 0 && sessionSeed === null) {
-      sessionSeed = incoming;
-    }
-    origDocRemoveListener.call(document, SEED_EVENT, onSeedSync, true);
+  const bindSeedListener = (evtName) => {
+    if (!evtName || seedEventName === evtName) return;
+    seedEventName = evtName;
+    const onSeedSync = (event) => {
+      const incoming = event?.detail;
+      if (typeof incoming === 'string' && incoming.length > 0 && sessionSeed === null) {
+        sessionSeed = incoming;
+      }
+      origDocRemoveListener.call(document, evtName, onSeedSync, true);
+    };
+    origDocAddListener.call(document, evtName, onSeedSync, true);
   };
-  origDocAddListener.call(document, SEED_EVENT, onSeedSync, true);
+
+  const bootRaw = document.documentElement?.getAttribute?.(BOOT_ATTR);
+  if (bootRaw) {
+    document.documentElement.removeAttribute(BOOT_ATTR);
+    bindSeedListener(bootRaw);
+  } else {
+    const onBoot = (event) => {
+      const evtName = event?.detail?.s;
+      if (typeof evtName === 'string' && evtName) {
+        bindSeedListener(evtName);
+        origDocRemoveListener.call(document, BOOT_EVT, onBoot, true);
+      }
+    };
+    origDocAddListener.call(document, BOOT_EVT, onBoot, true);
+  }
 
   function getDocumentSeed() {
     if (lockedDocSeed !== null) return lockedDocSeed;
@@ -139,9 +166,11 @@
       dispatchEvent: markNative(() => true, 'dispatchEvent')
     });
 
-    patchMethod(Navigator.prototype, 'getBattery', () => function getBattery() {
-      return Promise.resolve(staticBattery);
-    });
+    patchMethod(Navigator.prototype, 'getBattery', () => ({
+      getBattery() {
+        return Promise.resolve(staticBattery);
+      }
+    }).getBattery);
 
     if (typeof NetworkInformation !== 'undefined') {
       patchGetter(NetworkInformation.prototype, 'effectiveType', () => '4g');
@@ -175,16 +204,16 @@
       makeGenericDevice('videoinput')
     ]);
 
-    patchMethod(MediaDevices.prototype, 'enumerateDevices', (orig) => {
-      return async function enumerateDevices() {
+    patchMethod(MediaDevices.prototype, 'enumerateDevices', (orig) => ({
+      async enumerateDevices() {
         const list = await orig.call(this);
         const hasGrantedLabel = Array.isArray(list) && list.some(
           (item) => item && typeof item.label === 'string' && item.label.length > 0
         );
         if (hasGrantedLabel) return list;
         return [...GENERIC_DEVICES];
-      };
-    });
+      }
+    }).enumerateDevices);
   }
 
   // 3. WebRTC Local Candidate Guard
@@ -232,8 +261,8 @@
     };
 
     const listenerMap = new WeakMap();
-    patchMethod(RTCPeerConnection.prototype, 'addEventListener', (orig) => {
-      return function addEventListener(type, listener, options) {
+    patchMethod(RTCPeerConnection.prototype, 'addEventListener', (orig) => ({
+      addEventListener(type, listener, options) {
         if (type === 'icecandidate' && typeof listener === 'function') {
           let wrapped = listenerMap.get(listener);
           if (!wrapped) {
@@ -243,29 +272,36 @@
           return orig.call(this, type, wrapped, options);
         }
         return orig.call(this, type, listener, options);
-      };
-    });
+      }
+    }).addEventListener);
 
-    patchMethod(RTCPeerConnection.prototype, 'removeEventListener', (orig) => {
-      return function removeEventListener(type, listener, options) {
+    patchMethod(RTCPeerConnection.prototype, 'removeEventListener', (orig) => ({
+      removeEventListener(type, listener, options) {
         if (type === 'icecandidate' && listenerMap.has(listener)) {
           return orig.call(this, type, listenerMap.get(listener), options);
         }
         return orig.call(this, type, listener, options);
-      };
-    });
+      }
+    }).removeEventListener);
 
     const onIceDesc = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'onicecandidate');
     if (onIceDesc && onIceDesc.configurable !== false && typeof onIceDesc.set === 'function') {
       const rawHandlers = new WeakMap();
+      const iceDesc = Object.getOwnPropertyDescriptor(
+        {
+          get onicecandidate() {
+            return rawHandlers.get(this) || null;
+          },
+          set onicecandidate(fn) {
+            rawHandlers.set(this, typeof fn === 'function' ? fn : null);
+            onIceDesc.set.call(this, typeof fn === 'function' ? wrapIceListener(fn) : fn);
+          }
+        },
+        'onicecandidate'
+      );
       Object.defineProperty(RTCPeerConnection.prototype, 'onicecandidate', {
-        get: markNative(function () {
-          return rawHandlers.get(this) || null;
-        }, 'get onicecandidate'),
-        set: markNative(function (fn) {
-          rawHandlers.set(this, typeof fn === 'function' ? fn : null);
-          onIceDesc.set.call(this, typeof fn === 'function' ? wrapIceListener(fn) : fn);
-        }, 'set onicecandidate'),
+        get: markNative(iceDesc.get, 'get onicecandidate'),
+        set: markNative(iceDesc.set, 'set onicecandidate'),
         enumerable: onIceDesc.enumerable,
         configurable: true
       });
@@ -321,8 +357,8 @@
 
     const wrapWebGLGetParam = (proto) => {
       if (!proto) return;
-      patchMethod(proto, 'getParameter', (orig) => {
-        return function getParameter(pname) {
+      patchMethod(proto, 'getParameter', (orig) => ({
+        getParameter(pname) {
           if (pname === 0x9245) return gpuVendor;
           if (pname === 0x9246) return gpuRenderer;
           const val = orig.call(this, pname);
@@ -336,8 +372,8 @@
             return clamped;
           }
           return val;
-        };
-      });
+        }
+      }).getParameter);
     };
 
     if (typeof WebGLRenderingContext !== 'undefined') {
@@ -386,8 +422,8 @@
       return clone;
     };
 
-    patchMethod(CanvasRenderingContext2D.prototype, 'getImageData', (orig) => {
-      return function getImageData(sx, sy, sw, sh, settings) {
+    patchMethod(CanvasRenderingContext2D.prototype, 'getImageData', (orig) => ({
+      getImageData(sx, sy, sw, sh, settings) {
         const res = orig.call(this, sx, sy, sw, sh, settings);
         try {
           perturbBuffer(res.data, res.width, res.height);
@@ -395,11 +431,11 @@
           // Ignore unexpected readback errors.
         }
         return res;
-      };
-    });
+      }
+    }).getImageData);
 
-    patchMethod(HTMLCanvasElement.prototype, 'toDataURL', (orig) => {
-      return function toDataURL(type, quality) {
+    patchMethod(HTMLCanvasElement.prototype, 'toDataURL', (orig) => ({
+      toDataURL(type, quality) {
         try {
           const clone = makeFarbledCanvasClone(this);
           if (clone) return orig.call(clone, type, quality);
@@ -407,11 +443,11 @@
           // Tainted canvas or non-2D failure: fall back to native call.
         }
         return orig.call(this, type, quality);
-      };
-    });
+      }
+    }).toDataURL);
 
-    patchMethod(HTMLCanvasElement.prototype, 'toBlob', (orig) => {
-      return function toBlob(callback, type, quality) {
+    patchMethod(HTMLCanvasElement.prototype, 'toBlob', (orig) => ({
+      toBlob(callback, type, quality) {
         try {
           const clone = makeFarbledCanvasClone(this);
           if (clone) return orig.call(clone, callback, type, quality);
@@ -419,12 +455,12 @@
           // Fall back to native call.
         }
         return orig.call(this, callback, type, quality);
-      };
-    });
+      }
+    }).toBlob);
 
     if (typeof OffscreenCanvas !== 'undefined') {
-      patchMethod(OffscreenCanvas.prototype, 'convertToBlob', (orig) => {
-        return async function convertToBlob(options) {
+      patchMethod(OffscreenCanvas.prototype, 'convertToBlob', (orig) => ({
+        async convertToBlob(options) {
           try {
             if (this.width > 0 && this.height > 0 && typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
               const clone = new OffscreenCanvas(this.width, this.height);
@@ -441,8 +477,8 @@
             // Fall back to native call.
           }
           return orig.call(this, options);
-        };
-      });
+        }
+      }).convertToBlob);
     }
   }
 
@@ -450,8 +486,8 @@
   if (cfg.audioFarble) {
     if (typeof AudioBuffer !== 'undefined') {
       const perturbedChannels = new WeakMap();
-      patchMethod(AudioBuffer.prototype, 'getChannelData', (orig) => {
-        return function getChannelData(channel) {
+      patchMethod(AudioBuffer.prototype, 'getChannelData', (orig) => ({
+        getChannelData(channel) {
           const data = orig.call(this, channel);
           let seenSet = perturbedChannels.get(this);
           if (!seenSet) {
@@ -469,13 +505,13 @@
             }
           }
           return data;
-        };
-      });
+        }
+      }).getChannelData);
     }
 
     if (typeof AnalyserNode !== 'undefined') {
-      patchMethod(AnalyserNode.prototype, 'getFloatFrequencyData', (orig) => {
-        return function getFloatFrequencyData(array) {
+      patchMethod(AnalyserNode.prototype, 'getFloatFrequencyData', (orig) => ({
+        getFloatFrequencyData(array) {
           orig.call(this, array);
           if (array && array.length > 0) {
             const rand = mulberry32(getDocumentSeed() ^ array.length);
@@ -484,8 +520,8 @@
               array[idx] += (rand() - 0.5) * 1e-4;
             }
           }
-        };
-      });
+        }
+      }).getFloatFrequencyData);
     }
   }
 
@@ -507,8 +543,8 @@
         .filter(Boolean);
     };
 
-    patchMethod(FontFaceSet.prototype, 'check', (orig) => {
-      return function check(font, text) {
+    patchMethod(FontFaceSet.prototype, 'check', (orig) => ({
+      check(font, text) {
         const families = extractFamilyNames(font);
         const loadedPageFonts = new Set();
         for (const face of this) {
@@ -521,7 +557,7 @@
         );
         if (!allowed) return false;
         return orig.call(this, font, text);
-      };
-    });
+      }
+    }).check);
   }
 })();

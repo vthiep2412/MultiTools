@@ -1,21 +1,48 @@
 (() => {
-  const SEEN_SYM = Symbol.for('kq7z.a');
-  if (globalThis[SEEN_SYM]) return;
-  Object.defineProperty(globalThis, SEEN_SYM, {
-    value: true,
-    configurable: false,
-    enumerable: false,
-    writable: false
-  });
-
   const targetWin = window;
   const targetDoc = targetWin.document;
 
+  const nativeToString = Function.prototype.toString;
+  const maskedFns = new WeakMap();
+  const maskNative = (fn, name) => {
+    if (typeof fn === 'function') {
+      maskedFns.set(fn, `function ${name || fn.name || ''}() { [native code] }`);
+    }
+    return fn;
+  };
+  const wrappedToString = ({
+    toString() {
+      if (maskedFns.has(this)) return maskedFns.get(this);
+      return nativeToString.call(this);
+    }
+  }).toString;
+  maskedFns.set(wrappedToString, 'function toString() { [native code] }');
+  try {
+    Object.defineProperty(Function.prototype, 'toString', {
+      value: wrappedToString,
+      configurable: true,
+      writable: true
+    });
+  } catch {
+    // Ignore if non-configurable.
+  }
+
   const lockProp = (obj, prop, getter) => {
     try {
+      const desc = Object.getOwnPropertyDescriptor(
+        {
+          get [prop]() {
+            return getter();
+          },
+          set [prop](_) {}
+        },
+        prop
+      );
+      maskNative(desc.get, `get ${prop}`);
+      maskNative(desc.set, `set ${prop}`);
       Object.defineProperty(obj, prop, {
-        get: getter,
-        set: () => {},
+        get: desc.get,
+        set: desc.set,
         configurable: true
       });
     } catch {
@@ -64,9 +91,20 @@
   // 5. Neutralize inline event setters
   const killHandler = (obj, name) => {
     try {
+      const desc = Object.getOwnPropertyDescriptor(
+        {
+          get [name]() {
+            return null;
+          },
+          set [name](_) {}
+        },
+        name
+      );
+      maskNative(desc.get, `get ${name}`);
+      maskNative(desc.set, `set ${name}`);
       Object.defineProperty(obj, name, {
-        get: () => null,
-        set: () => {},
+        get: desc.get,
+        set: desc.set,
         configurable: true
       });
     } catch {
@@ -90,11 +128,16 @@
 
   // 6. Neutralize debugger freeze loops inside intervals
   const nativeInterval = targetWin.setInterval;
-  targetWin.setInterval = function (fn, delay, ...args) {
-    const fnStr = typeof fn === 'function' ? fn.toString() : String(fn);
-    if (fnStr.includes('debugger')) {
-      return -1;
-    }
-    return nativeInterval.call(this, fn, delay, ...args);
-  };
+  targetWin.setInterval = maskNative(
+    ({
+      setInterval(fn, delay, ...args) {
+        const fnStr = typeof fn === 'function' ? fn.toString() : String(fn);
+        if (fnStr.includes('debugger')) {
+          return -1;
+        }
+        return nativeInterval.call(this, fn, delay, ...args);
+      }
+    }).setInterval,
+    'setInterval'
+  );
 })();

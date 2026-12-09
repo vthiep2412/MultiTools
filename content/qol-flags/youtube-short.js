@@ -1,3 +1,3 @@
-globalThis.__mtYtCfg = Object.assign(globalThis.__mtYtCfg || {}, {
+globalThis.__k9y = Object.assign(globalThis.__k9y || {}, {
   youtubeShortControl: true
 });

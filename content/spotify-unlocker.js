@@ -1,38 +1,72 @@
 (() => {
-  const STYLE_ID = 'sk9s';
-  const HIDDEN_ATTR = 'data-sk9';
-  const CONTROLLER_KEY = '__sk9';
+  const CTRL_EVENT = '__spu_ctrl';
+  const nativeAddListener = Document.prototype.addEventListener;
+  const nativeDispatch = EventTarget.prototype.dispatchEvent;
+  const NativeCustomEvent = globalThis.CustomEvent;
 
-  if (window[CONTROLLER_KEY]) {
-    window[CONTROLLER_KEY].enable();
+  const pingEvent = new NativeCustomEvent(CTRL_EVENT, { detail: 'ping', cancelable: true });
+  if (!nativeDispatch.call(document, pingEvent)) {
     return;
+  }
+
+  const nativeToString = Function.prototype.toString;
+  const maskedFns = new WeakMap();
+  const maskNative = (fn, name) => {
+    if (typeof fn === 'function') {
+      maskedFns.set(fn, `function ${name || fn.name || ''}() { [native code] }`);
+    }
+    return fn;
+  };
+  const toStringProxy = ({
+    toString() {
+      if (maskedFns.has(this)) return maskedFns.get(this);
+      return nativeToString.call(this);
+    }
+  }).toString;
+  maskedFns.set(toStringProxy, 'function toString() { [native code] }');
+  try {
+    Object.defineProperty(Function.prototype, 'toString', {
+      value: toStringProxy,
+      configurable: true,
+      writable: true
+    });
+  } catch {
+    // Ignore if non-configurable.
   }
 
   const state = {
     enabled: true,
     observers: new Set(),
     docs: new Set(),
+    styles: new Set(),
+    hiddenEls: new Map(),
     pipHooked: false
   };
 
   const injectStyles = (doc) => {
     if (!doc || !state.enabled) return;
     const head = doc.head || doc.documentElement;
-    if (!head || doc.getElementById(STYLE_ID)) return;
+    if (!head) return;
+    for (const existing of state.styles) {
+      if (existing.ownerDocument === doc && existing.isConnected) return;
+    }
 
     const style = doc.createElement('style');
-    style.id = STYLE_ID;
     style.textContent = `
       ._MzIqkUqvXnFzs6PC5GL {
         display: none !important;
       }
     `;
     head.appendChild(style);
+    state.styles.add(style);
   };
 
   const hideElement = (el) => {
-    if (!el || el.getAttribute(HIDDEN_ATTR) === 'true') return;
-    el.setAttribute(HIDDEN_ATTR, 'true');
+    if (!el || state.hiddenEls.has(el)) return;
+    state.hiddenEls.set(el, {
+      display: el.style.getPropertyValue('display'),
+      priority: el.style.getPropertyPriority('display')
+    });
     el.style.setProperty('display', 'none', 'important');
   };
 
@@ -94,13 +128,21 @@
   const restoreDoc = (doc) => {
     if (!doc) return;
     try {
-      const style = doc.getElementById(STYLE_ID);
-      if (style) style.remove();
+      for (const style of state.styles) {
+        if (style.ownerDocument === doc) {
+          style.remove();
+          state.styles.delete(style);
+        }
+      }
 
-      const hiddenEls = doc.querySelectorAll(`[${HIDDEN_ATTR}="true"]`);
-      for (const el of hiddenEls) {
-        el.removeAttribute(HIDDEN_ATTR);
-        el.style.removeProperty('display');
+      for (const [el, prev] of state.hiddenEls) {
+        if (el.ownerDocument !== doc) continue;
+        if (prev.display) {
+          el.style.setProperty('display', prev.display, prev.priority);
+        } else {
+          el.style.removeProperty('display');
+        }
+        state.hiddenEls.delete(el);
       }
     } catch {
       // Ignore closed PiP documents.
@@ -128,11 +170,16 @@
 
     const originalRequestWindow = window.documentPictureInPicture.requestWindow;
     if (typeof originalRequestWindow === 'function') {
-      window.documentPictureInPicture.requestWindow = async function (...args) {
-        const pipWindow = await originalRequestWindow.apply(this, args);
-        handlePipWindow(pipWindow);
-        return pipWindow;
-      };
+      window.documentPictureInPicture.requestWindow = maskNative(
+        ({
+          async requestWindow(...args) {
+            const pipWindow = await originalRequestWindow.apply(this, args);
+            handlePipWindow(pipWindow);
+            return pipWindow;
+          }
+        }).requestWindow,
+        'requestWindow'
+      );
     }
   };
 
@@ -167,11 +214,18 @@
     }
   };
 
-  Object.defineProperty(window, CONTROLLER_KEY, {
-    value: controller,
-    configurable: true,
-    enumerable: false,
-    writable: true
-  });
+  nativeAddListener.call(
+    document,
+    CTRL_EVENT,
+    (event) => {
+      if (event.detail === 'ping') {
+        event.preventDefault();
+        controller.enable();
+      } else if (event.detail === 'disable') {
+        controller.disable();
+      }
+    },
+    true
+  );
   controller.enable();
 })();

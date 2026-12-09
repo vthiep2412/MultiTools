@@ -701,7 +701,7 @@ async function syncSpotifyUnlocker(enabled) {
         target: { tabId: tab.id },
         world: 'MAIN',
         func: () => {
-          window.__sk9?.disable?.();
+          document.dispatchEvent(new CustomEvent('__spu_ctrl', { detail: 'disable' }));
         }
       });
     } catch {
@@ -1072,14 +1072,14 @@ async function markTabFrozen(tab) {
             el.remove();
           }
         }
-        for (const el of document.querySelectorAll('link[data-kfi]')) {
-          el.remove();
+        if (window.__kfiLink && window.__kfiLink.isConnected) {
+          window.__kfiLink.remove();
         }
         const iconLink = document.createElement('link');
         iconLink.rel = 'icon';
         iconLink.type = 'image/png';
         iconLink.href = href;
-        iconLink.setAttribute('data-kfi', '1');
+        window.__kfiLink = iconLink;
         head.appendChild(iconLink);
       },
       args: [dataUrl]
@@ -1107,9 +1107,10 @@ async function restoreTabAfterUnfreeze(tabId) {
         delete window.__kfa;
 
         const head = document.head || document.documentElement;
-        for (const el of document.querySelectorAll('link[data-kfi]')) {
-          el.remove();
+        if (window.__kfiLink && window.__kfiLink.isConnected) {
+          window.__kfiLink.remove();
         }
+        delete window.__kfiLink;
         if (head && Array.isArray(window.__kfi)) {
           const list = window.__kfi.length > 0
             ? window.__kfi
@@ -1332,7 +1333,7 @@ chrome.webNavigation.onErrorOccurred.addListener(
     if (details.frameType && details.frameType !== 'outermost_frame') return;
     if (!isValidHttpUrl(details.url)) return;
 
-    const rules = globalThis.__mtBypassRules;
+    const rules = globalThis.__k9r;
     if (!rules || rules.isBypassExcludedUrl(details.url)) return;
 
     const isSilent = rules.SILENT_NETWORK_ERRORS.includes(details.error);

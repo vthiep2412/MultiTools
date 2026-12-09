@@ -13,7 +13,7 @@
     writable: false
   });
 
-  const rules = globalThis.__mtBypassRules;
+  const rules = globalThis.__k9r;
   if (!rules) return;
 
   const {
@@ -91,7 +91,7 @@
     const style = document.createElement('style');
     style.textContent = `
       :host { all: initial; }
-      .mt-banner {
+      .bx-banner {
         position: fixed;
         top: 14px;
         right: 14px;
@@ -108,25 +108,25 @@
         flex-direction: column;
         gap: 10px;
       }
-      .mt-top {
+      .bx-top {
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
       }
-      .mt-title {
+      .bx-title {
         font-size: 13px;
         font-weight: 700;
         line-height: 1.3;
       }
-      .mt-reason {
+      .bx-reason {
         font-size: 12px;
         color: ${subtext};
         margin-top: 2px;
         line-height: 1.35;
         word-break: break-word;
       }
-      .mt-close {
+      .bx-close {
         border: none;
         background: transparent;
         color: ${subtext};
@@ -135,12 +135,12 @@
         cursor: pointer;
         padding: 2px 4px;
       }
-      .mt-actions {
+      .bx-actions {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
       }
-      .mt-btn {
+      .bx-btn {
         border-radius: 8px;
         border: 1px solid ${btnBorder};
         background: ${btnBg};
@@ -150,7 +150,7 @@
         padding: 6px 11px;
         cursor: pointer;
       }
-      .mt-btn.primary {
+      .bx-btn.primary {
         background: #4f8cff;
         border-color: #4f8cff;
         color: #ffffff;
@@ -158,25 +158,25 @@
     `;
 
     const wrap = document.createElement('div');
-    wrap.className = 'mt-banner';
+    wrap.className = 'bx-banner';
     wrap.setAttribute('role', 'status');
 
     const top = document.createElement('div');
-    top.className = 'mt-top';
+    top.className = 'bx-top';
 
     const info = document.createElement('div');
     const titleEl = document.createElement('div');
-    titleEl.className = 'mt-title';
+    titleEl.className = 'bx-title';
     titleEl.textContent = 'Blocked or paywalled page detected';
 
     const reasonEl = document.createElement('div');
-    reasonEl.className = 'mt-reason';
+    reasonEl.className = 'bx-reason';
     reasonEl.textContent = reasonText || 'This page appears blocked or restricted.';
     info.append(titleEl, reasonEl);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.className = 'mt-close';
+    closeBtn.className = 'bx-close';
     closeBtn.textContent = '×';
     closeBtn.title = 'Dismiss';
     closeBtn.addEventListener('click', () => {
@@ -187,11 +187,11 @@
     top.append(info, closeBtn);
 
     const actions = document.createElement('div');
-    actions.className = 'mt-actions';
+    actions.className = 'bx-actions';
 
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
-    openBtn.className = 'mt-btn primary';
+    openBtn.className = 'bx-btn primary';
     openBtn.textContent = 'Open in RemovePaywall';
     openBtn.addEventListener('click', () => {
       redirectToBypass(window.location.href);
@@ -199,7 +199,7 @@
 
     const ignoreBtn = document.createElement('button');
     ignoreBtn.type = 'button';
-    ignoreBtn.className = 'mt-btn';
+    ignoreBtn.className = 'bx-btn';
     ignoreBtn.textContent = 'Ignore Site';
     ignoreBtn.addEventListener('click', async () => {
       dismissedForPage = true;
