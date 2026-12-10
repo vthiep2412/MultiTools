@@ -21,6 +21,8 @@ const SPOTIFY_SCRIPT_ID = 'spotify-unlocker';
 const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
 const CHESSIGMA_SCRIPT_ID = 'chessigma-unlocker';
 const CHESSIGMA_MATCHES = ['https://chessigma.com/*', 'https://*.chessigma.com/*'];
+const INF_HUMAN_MOVE_BRIDGE_ID = 'inf-human-move-bridge';
+const INF_HUMAN_MOVE_MAIN_ID = 'inf-human-move-main';
 const MOBBIN_SCRIPT_ID = 'mobbin-unlocker';
 const MOBBIN_MATCHES = ['https://mobbin.com/*', 'https://*.mobbin.com/*'];
 const FP_SHIELD_SCRIPT_ID = 'fingerprint-shield';
@@ -744,6 +746,101 @@ async function syncBlurUnlocker(scriptId, matches, enabled) {
   }
 }
 
+function isChessigmaUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'chessigma.com' || host.endsWith('.chessigma.com');
+  } catch {
+    return false;
+  }
+}
+
+async function syncInfHumanMove(enabled) {
+  const bridgeDef = enabled
+    ? {
+        matches: CHESSIGMA_MATCHES,
+        js: ['content/inf-human-move-bridge.js'],
+        runAt: 'document_start',
+        world: 'ISOLATED',
+        allFrames: false
+      }
+    : null;
+
+  const mainDef = enabled
+    ? {
+        matches: CHESSIGMA_MATCHES,
+        js: ['content/inf-human-move-main.js'],
+        runAt: 'document_start',
+        world: 'MAIN',
+        allFrames: false
+      }
+    : null;
+
+  await replaceDynamicContentScript(INF_HUMAN_MOVE_BRIDGE_ID, bridgeDef);
+  await replaceDynamicContentScript(INF_HUMAN_MOVE_MAIN_ID, mainDef);
+
+  if (enabled) {
+    const tabs = await chrome.tabs.query({ url: CHESSIGMA_MATCHES });
+    for (const tab of tabs) {
+      if (typeof tab.id !== 'number' || tab.discarded) continue;
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: false },
+          files: ['content/inf-human-move-bridge.js'],
+          world: 'ISOLATED'
+        });
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: false },
+          files: ['content/inf-human-move-main.js'],
+          world: 'MAIN'
+        });
+      } catch {
+        // Ignore restricted or transitioning tabs.
+      }
+    }
+  }
+}
+
+async function clearChessigmaCookiesForTab(tab) {
+  if (!chrome.cookies) return { ok: false, error: 'Cookies API unavailable.' };
+  let storeId;
+  if (typeof tab?.id === 'number') {
+    const stores = await chrome.cookies.getAllCookieStores().catch(() => []);
+    const matched = stores.find((s) => Array.isArray(s.tabIds) && s.tabIds.includes(tab.id));
+    if (matched?.id) storeId = matched.id;
+  }
+
+  const filterBase = storeId ? { storeId } : {};
+  const [domainCookies, apiCookies] = await Promise.all([
+    chrome.cookies.getAll({ domain: 'chessigma.com', ...filterBase }).catch(() => []),
+    chrome.cookies
+      .getAll({ url: 'https://www.chessigma.com/api/board/human-moves', ...filterBase })
+      .catch(() => [])
+  ]);
+
+  const unique = new Map();
+  for (const c of [...domainCookies, ...apiCookies]) {
+    const key = `${c.name}|${c.domain}|${c.path}`;
+    if (!unique.has(key)) unique.set(key, c);
+  }
+
+  const removed = [];
+  for (const c of unique.values()) {
+    const scheme = c.secure ? 'https://' : 'http://';
+    const host = String(c.domain || 'www.chessigma.com').replace(/^\./, '');
+    const url = `${scheme}${host}${c.path || '/'}`;
+    try {
+      await chrome.cookies.remove({ url, name: c.name, ...filterBase });
+      removed.push(c.name);
+    } catch {
+      // Ignore individual cookie removal failures.
+    }
+  }
+  return { ok: true, removed };
+}
+
 function removeAllContextMenus() {
   return new Promise((resolve) => {
     try {
@@ -928,6 +1025,7 @@ function enqueueQolSync() {
     ] = await Promise.allSettled([
       syncSpotifyUnlocker(state.qol.spotifyUnlocker),
       syncBlurUnlocker(CHESSIGMA_SCRIPT_ID, CHESSIGMA_MATCHES, state.qol.chessigmaUnlocker),
+      syncInfHumanMove(state.qol.infHumanMove),
       syncBlurUnlocker(MOBBIN_SCRIPT_ID, MOBBIN_MATCHES, state.qol.mobbinUnlocker),
       syncTabFreezeMenu(state.qol),
       syncQolGuards(state.qol),
@@ -2441,6 +2539,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.type === 'IGNORE_BYPASS_DOMAIN') {
         const list = await ignoreBypassDomainForSession(message.hostname);
         sendResponse({ ok: true, ignoredBypassDomains: list });
+        return;
+      }
+
+      if (message.type === 'CLEAR_CHESSIGMA_COOKIES') {
+        if (!isChessigmaUrl(sender.tab?.url)) {
+          sendResponse({ ok: false, error: 'Unauthorized origin.' });
+          return;
+        }
+        const state = await getState();
+        if (!state.qol?.infHumanMove) {
+          sendResponse({ ok: false, error: 'Inf Human Move is disabled.' });
+          return;
+        }
+        const res = await clearChessigmaCookiesForTab(sender.tab);
+        if (state.devMode) {
+          console.info('[Multitools:InfHumanMove] cleared cookies:', res);
+        }
+        sendResponse(res);
         return;
       }
 

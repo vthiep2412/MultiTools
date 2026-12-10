@@ -242,6 +242,7 @@ export const DEFAULT_STATE = {
   qol: {
     spotifyUnlocker: false,
     chessigmaUnlocker: false,
+    infHumanMove: false,
     mobbinUnlocker: false,
     tabDebugFreezeMenu: false,
     tabFreezeMenu: false,

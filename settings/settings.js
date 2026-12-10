@@ -43,6 +43,7 @@ const availableCountEl = document.getElementById('availableCount');
 
 const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
 const chessigmaToggle = document.getElementById('chessigmaUnlockerToggle');
+const infHumanMoveToggle = document.getElementById('infHumanMoveToggle');
 const mobbinToggle = document.getElementById('mobbinUnlockerToggle');
 const tabDebugFreezeToggle = document.getElementById('tabDebugFreezeToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
@@ -556,6 +557,7 @@ function renderQolSwitches() {
   if (!currentState) return;
   spotifyToggle.checked = currentState.qol.spotifyUnlocker;
   chessigmaToggle.checked = currentState.qol.chessigmaUnlocker;
+  infHumanMoveToggle.checked = currentState.qol.infHumanMove;
   mobbinToggle.checked = currentState.qol.mobbinUnlocker;
   tabDebugFreezeToggle.checked = currentState.qol.tabDebugFreezeMenu;
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
@@ -647,6 +649,10 @@ spotifyToggle.addEventListener('change', () => {
 
 chessigmaToggle.addEventListener('change', () => {
   saveQolAndSync({ chessigmaUnlocker: chessigmaToggle.checked });
+});
+
+infHumanMoveToggle.addEventListener('change', () => {
+  saveQolAndSync({ infHumanMove: infHumanMoveToggle.checked });
 });
 
 mobbinToggle.addEventListener('change', () => {
