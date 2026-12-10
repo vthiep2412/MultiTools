@@ -1,5 +1,6 @@
 :root,
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg-primary: #111318;
   --bg-secondary: #181b22;
   --bg-elevated: #20242e;
@@ -22,6 +23,7 @@
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
   --bg-primary: #f5f7fb;
   --bg-secondary: #ffffff;
   --bg-elevated: #eef1f7;

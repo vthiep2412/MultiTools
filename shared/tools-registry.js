@@ -241,6 +241,8 @@ export const DEFAULT_STATE = {
   availableTools: TOOLS.map((tool) => tool.id),
   qol: {
     spotifyUnlocker: false,
+    chessigmaUnlocker: false,
+    mobbinUnlocker: false,
     tabDebugFreezeMenu: false,
     tabFreezeMenu: false,
     blockCtrlSSave: false,
@@ -290,6 +292,7 @@ export const DEFAULT_STATE = {
     allowedFormTargets: []
   },
   showExperimental: false,
+  devMode: false,
   theme: 'dark'
 };
 
@@ -532,6 +535,7 @@ export function normalizeState(raw = {}) {
     automation,
     protection,
     showExperimental: Boolean(safeRaw.showExperimental),
+    devMode: Boolean(safeRaw.devMode),
     theme
   };
 }

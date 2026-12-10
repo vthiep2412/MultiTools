@@ -29,6 +29,7 @@ const navButtons = Array.from(document.querySelectorAll('.nav-item'));
 const tabPanels = {
   arrange: document.getElementById('tab-arrange'),
   qol: document.getElementById('tab-qol'),
+  unlocker: document.getElementById('tab-unlocker'),
   automation: document.getElementById('tab-automation'),
   protection: document.getElementById('tab-protection'),
   about: document.getElementById('tab-about')
@@ -41,6 +42,8 @@ const enabledCountEl = document.getElementById('enabledCount');
 const availableCountEl = document.getElementById('availableCount');
 
 const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
+const chessigmaToggle = document.getElementById('chessigmaUnlockerToggle');
+const mobbinToggle = document.getElementById('mobbinUnlockerToggle');
 const tabDebugFreezeToggle = document.getElementById('tabDebugFreezeToggle');
 const tabFreezeToggle = document.getElementById('tabFreezeToggle');
 const blockCtrlSSaveToggle = document.getElementById('blockCtrlSSaveToggle');
@@ -113,8 +116,13 @@ const bingOpenRandomLinkToggle = document.getElementById('bingOpenRandomLinkTogg
 const bingAutoEarnPageToggle = document.getElementById('bingAutoEarnPageToggle');
 const bingAutoCloseToggle = document.getElementById('bingAutoCloseToggle');
 const bingOpenPointBreakdownToggle = document.getElementById('bingOpenPointBreakdownToggle');
+const bingDevTestCard = document.getElementById('bingDevTestCard');
+const bingTestEarnBtn = document.getElementById('bingTestEarnBtn');
+const bingTestDashboardBtn = document.getElementById('bingTestDashboardBtn');
+const bingDevTestNotice = document.getElementById('bingDevTestNotice');
 
 const showExperimentalToggle = document.getElementById('showExperimentalToggle');
+const devModeToggle = document.getElementById('devModeToggle');
 const aboutUpdateDot = document.getElementById('aboutUpdateDot');
 const updateStatusSummary = document.getElementById('updateStatusSummary');
 const updateCurrentVer = document.getElementById('updateCurrentVer');
@@ -547,6 +555,8 @@ function renderAllowlist() {
 function renderQolSwitches() {
   if (!currentState) return;
   spotifyToggle.checked = currentState.qol.spotifyUnlocker;
+  chessigmaToggle.checked = currentState.qol.chessigmaUnlocker;
+  mobbinToggle.checked = currentState.qol.mobbinUnlocker;
   tabDebugFreezeToggle.checked = currentState.qol.tabDebugFreezeMenu;
   tabFreezeToggle.checked = currentState.qol.tabFreezeMenu;
   blockCtrlSSaveToggle.checked = currentState.qol.blockCtrlSSave;
@@ -595,6 +605,9 @@ function renderExperimentalControls() {
   for (const item of experimentalItems) {
     item.hidden = !show;
   }
+  const devMode = Boolean(currentState.devMode);
+  devModeToggle.checked = devMode;
+  bingDevTestCard.hidden = !devMode;
 }
 
 async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
@@ -630,6 +643,14 @@ async function saveQolAndSync(qolPartial) {
 
 spotifyToggle.addEventListener('change', () => {
   saveQolAndSync({ spotifyUnlocker: spotifyToggle.checked });
+});
+
+chessigmaToggle.addEventListener('change', () => {
+  saveQolAndSync({ chessigmaUnlocker: chessigmaToggle.checked });
+});
+
+mobbinToggle.addEventListener('change', () => {
+  saveQolAndSync({ mobbinUnlocker: mobbinToggle.checked });
 });
 
 blockCtrlSSaveToggle.addEventListener('change', () => {
@@ -953,9 +974,9 @@ function renderAutomationSettings() {
 
   bingAutoEnabledToggle.checked = enabled;
   bingAutoSettingsGroup.classList.toggle('disabled', !enabled);
-  const controls = bingAutoSettingsGroup.querySelectorAll('input');
-  for (const input of controls) {
-    input.disabled = !enabled;
+  const controls = bingAutoSettingsGroup.querySelectorAll('input, button');
+  for (const control of controls) {
+    control.disabled = !enabled;
   }
 
   bingAutoScheduleToggle.checked = Boolean(bing.scheduleEnabled);
@@ -1102,6 +1123,54 @@ showExperimentalToggle.addEventListener('change', async () => {
     showExperimental: showExperimentalToggle.checked
   });
   renderExperimentalControls();
+});
+
+devModeToggle.addEventListener('change', async () => {
+  currentState = await saveState({
+    devMode: devModeToggle.checked
+  });
+  renderExperimentalControls();
+});
+
+function setBingDevTestNotice(message = '', variant = '') {
+  if (!message) {
+    bingDevTestNotice.hidden = true;
+    bingDevTestNotice.textContent = '';
+    bingDevTestNotice.className = 'about-backup-notice';
+    return;
+  }
+  bingDevTestNotice.textContent = message;
+  bingDevTestNotice.className = `about-backup-notice ${variant === 'success' ? 'is-success' : 'is-error'}`;
+  bingDevTestNotice.hidden = false;
+}
+
+async function runBingPageTest(page) {
+  setBingDevTestNotice();
+  bingTestEarnBtn.disabled = true;
+  bingTestDashboardBtn.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'RUN_BING_PAGE_TEST', page });
+    if (!res?.ok) {
+      setBingDevTestNotice(res?.error || 'Failed to start Bing page test.', 'error');
+      return;
+    }
+    const label = page === 'earn' ? 'Earn' : 'Dashboard';
+    setBingDevTestNotice(`Started ${label} page automation test.`, 'success');
+  } catch (err) {
+    setBingDevTestNotice(err?.message || 'Failed to start Bing page test.', 'error');
+  } finally {
+    const enabled = Boolean(currentState?.automation?.bing?.enabled);
+    bingTestEarnBtn.disabled = !enabled;
+    bingTestDashboardBtn.disabled = !enabled;
+  }
+}
+
+bingTestEarnBtn.addEventListener('click', () => {
+  runBingPageTest('earn');
+});
+
+bingTestDashboardBtn.addEventListener('click', () => {
+  runBingPageTest('dashboard');
 });
 
 function setBackupNotice(message = '', variant = '') {
@@ -1693,7 +1762,8 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
     changes.qol ||
     changes.automation ||
     changes.protection ||
-    changes.showExperimental
+    changes.showExperimental ||
+    changes.devMode
   ) {
     currentState = await getState();
     renderArrangeLists();

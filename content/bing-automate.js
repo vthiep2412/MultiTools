@@ -266,10 +266,10 @@
     }
 
     if (config.autoBingEarnPage) {
-      await openBackgroundTab('https://rewards.bing.com/earn');
       if (config.autoCloseWhenDone) {
         await addTabToClose('https://rewards.bing.com/earn');
       }
+      await openBackgroundTab('https://rewards.bing.com/earn');
       await new Promise((resolve) => trackTimeout(resolve, jitterMs(2000)));
     }
 
@@ -410,7 +410,7 @@
 
     let rewardCardsPromise = Promise.resolve();
 
-    if (isRewardPage && config.autoBingEarnPage) {
+    if (isRewardPage && (config.autoBingEarnPage || Boolean(runtime.devTestPage))) {
       const COMPLETED_SEL =
         'div.bg-statusSuccessRewardsBg, span.mee-icon-SkypeCircleCheck, span.mee-icon-Completed, [class*="statusSuccess"]';
       const CARD_CONTAINER_SEL =
@@ -462,21 +462,35 @@
         return distinctLinks.size <= 1 ? candidate : null;
       };
 
-      const collectRewardCards = (clickedUrls = new Set()) => {
+      const collectRewardCards = (clickedUrls = new Set(), clickedElements = new Set()) => {
         const seen = new Set();
         const seenUrls = new Set();
         const result = [];
 
+        const hasPointOrAddIndicator = (el, cardContainer) => {
+          const elText = (el.textContent || '').trim();
+          const containerText = (cardContainer?.textContent || '').trim();
+          const hasPoints =
+            POINTS_TEXT_RE.test(elText) ||
+            (Boolean(cardContainer) && POINTS_TEXT_RE.test(containerText));
+          const hasAddIcon = Boolean(
+            el.querySelector('span.mee-icon-AddMedium, [class*="AddMedium"]') ||
+              cardContainer?.querySelector('span.mee-icon-AddMedium, [class*="AddMedium"]')
+          );
+          return hasPoints || hasAddIcon;
+        };
+
         const addIfValid = (el, container = null) => {
-          if (!el || seen.has(el)) return;
-          if (el.closest('header, nav, footer, [role="navigation"]')) return;
-          const href = parseRewardUrl(el);
-          if (!href || clickedUrls.has(href) || seenUrls.has(href)) return;
+          if (!el || seen.has(el) || clickedElements.has(el)) return;
+          if (el.closest('header, nav, footer, [role="navigation"], [role="dialog"]')) return;
+          const isAnchor = el.tagName === 'A';
+          const href = isAnchor ? parseRewardUrl(el) : null;
+          if (isAnchor && (!href || clickedUrls.has(href) || seenUrls.has(href))) return;
           const cardContainer = container !== null ? container : findCardContainer(el);
           const completionHost = cardContainer || el.closest?.('.ds-card-sec, mee-card');
           if (isCompletedCard(el) || (completionHost && isCompletedCard(completionHost))) return;
           seen.add(el);
-          seenUrls.add(href);
+          if (href) seenUrls.add(href);
           result.push(el);
         };
 
@@ -489,17 +503,15 @@
         document.querySelectorAll('a[href]').forEach((anchor) => {
           if (seen.has(anchor)) return;
           const cardContainer = findCardContainer(anchor);
-          const anchorText = (anchor.textContent || '').trim();
-          const containerText = (cardContainer?.textContent || '').trim();
-          const hasPoints =
-            POINTS_TEXT_RE.test(anchorText) ||
-            (Boolean(cardContainer) && POINTS_TEXT_RE.test(containerText));
-          const hasAddIcon = Boolean(
-            anchor.querySelector('span.mee-icon-AddMedium, [class*="AddMedium"]') ||
-              cardContainer?.querySelector('span.mee-icon-AddMedium, [class*="AddMedium"]')
-          );
-          if (!hasPoints && !hasAddIcon) return;
+          if (!hasPointOrAddIndicator(anchor, cardContainer)) return;
           addIfValid(anchor, cardContainer);
+        });
+
+        document.querySelectorAll('button, [role="button"]').forEach((btn) => {
+          if (seen.has(btn) || btn.closest('a[href]')) return;
+          const cardContainer = findCardContainer(btn);
+          if (!hasPointOrAddIndicator(btn, cardContainer)) return;
+          addIfValid(btn, cardContainer);
         });
 
         return result;
@@ -521,6 +533,11 @@
 
       const runCardInFrame = (card, iframe, frameName) =>
         new Promise((stepResolve) => {
+          if (card.tagName !== 'A') {
+            card.click();
+            trackTimeout(stepResolve, jitterMs(1500));
+            return;
+          }
           let settled = false;
           let fallbackId = null;
           const finishStep = () => {
@@ -537,7 +554,7 @@
           card.click();
         });
 
-      const clickBatch = async (cards, clickedUrls) => {
+      const clickBatch = async (cards, clickedUrls, clickedElements) => {
         if (cards.length === 0 || aborted) return;
         let idx = 0;
 
@@ -553,12 +570,29 @@
                 await new Promise((r) => trackTimeout(r, jitterMs(180, 120)));
               }
               const { iframe, frameName } = getOrCreateSilentFrame(slotIndex);
-              const href = parseRewardUrl(card);
+              clickedElements.add(card);
+              const href = card.tagName === 'A' ? parseRewardUrl(card) : null;
               if (href) clickedUrls.add(href);
               await runCardInFrame(card, iframe, frameName);
             })
           );
         }
+      };
+
+      const waitForRewardCards = async (
+        clickedUrls,
+        clickedElements,
+        maxWaitMs = jitterMs(15000, 1000)
+      ) => {
+        const startedAt = Date.now();
+        while (!aborted) {
+          const cards = collectRewardCards(clickedUrls, clickedElements);
+          if (cards.length > 0 || Date.now() - startedAt >= maxWaitMs) {
+            return cards;
+          }
+          await new Promise((r) => trackTimeout(r, jitterMs(500, 150)));
+        }
+        return [];
       };
 
       const clickCards = () =>
@@ -567,18 +601,22 @@
             try {
               if (aborted) return;
               const clickedUrls = new Set();
-              const cards = collectRewardCards(clickedUrls);
-              await clickBatch(cards, clickedUrls);
+              const clickedElements = new Set();
+
+              // Loop 1: wait for SPA cards to render, then click all unclaimed cards
+              const firstPassCards = await waitForRewardCards(clickedUrls, clickedElements);
+              await clickBatch(firstPassCards, clickedUrls, clickedElements);
               if (aborted) return;
 
-              await new Promise((r) => trackTimeout(r, jitterMs(600, 150)));
+              // Loop 2: re-scan after a short settle delay to catch any remaining + / lazy cards
+              await new Promise((r) => trackTimeout(r, jitterMs(2000, 400)));
               if (aborted) return;
-              const lazyCards = collectRewardCards(clickedUrls);
-              await clickBatch(lazyCards, clickedUrls);
+              const secondPassCards = collectRewardCards(clickedUrls, clickedElements);
+              await clickBatch(secondPassCards, clickedUrls, clickedElements);
             } finally {
               resolve();
             }
-          }, jitterMs(2500));
+          }, jitterMs(1500));
         });
 
       rewardCardsPromise =
@@ -630,7 +668,11 @@
         trackTimeout(async () => {
           await rewardCardsPromise;
           if (aborted) return;
-          if (location.href.includes('rewards.bing.com/earn') && config.autoBingEarnPage) {
+          if (
+            location.href.includes('rewards.bing.com/earn') &&
+            config.autoBingEarnPage &&
+            runtime.devTestPage !== 'earn'
+          ) {
             await addTabToClose('https://rewards.bing.com/dashboard', jitterMs(5000));
             await saveRuntime({ nextTurnAt: null });
             window.open('/dashboard', '_self');
@@ -639,12 +681,17 @@
 
           const finalRuntime = await getRuntime();
           if (finalRuntime.searches.length === 0 && finalRuntime.tabsToClose.length === 0) {
-            await saveRuntime({ running: false, nextTurnAt: null });
+            await saveRuntime({ running: false, nextTurnAt: null, devTestPage: null });
           } else {
             await saveRuntime({ nextTurnAt: null });
           }
           await closeCurrentTab();
         }, tabToClose.timeout);
+      }
+    } else if (isRewardPage && runtime.devTestPage) {
+      await rewardCardsPromise;
+      if (!aborted) {
+        await saveRuntime({ running: false, nextTurnAt: null, devTestPage: null });
       }
     }
   }

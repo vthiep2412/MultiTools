@@ -19,6 +19,7 @@
         <nav class="nav-list" aria-label="Settings sections">
           <button class="nav-item active" type="button" data-tab="arrange">Tools Arrange</button>
           <button class="nav-item" type="button" data-tab="qol">QOL</button>
+          <button class="nav-item" type="button" data-tab="unlocker">Unlocker</button>
           <button class="nav-item" type="button" data-tab="automation">Automation</button>
           <button class="nav-item" type="button" data-tab="protection">Protection</button>
           <button class="nav-item" type="button" data-tab="about">
@@ -63,17 +64,6 @@
         </header>
 
         <div class="qol-list">
-          <label class="qol-card" for="spotifyUnlockerToggle">
-            <div class="qol-info">
-              <div class="qol-title">Spotify Unlocker</div>
-              <div class="qol-desc">Hide Spotify Premium upsell overlays in the web player and Picture-in-Picture miniplayer.</div>
-            </div>
-            <span class="switch">
-              <input id="spotifyUnlockerToggle" type="checkbox">
-              <span class="slider"></span>
-            </span>
-          </label>
-
           <label class="qol-card" for="tabDebugFreezeToggle" data-experimental="true" hidden>
             <div class="qol-info">
               <div class="qol-title-row">
@@ -188,6 +178,48 @@
         </div>
       </section>
 
+      <section id="tab-unlocker" class="tab-panel" hidden>
+        <header class="panel-header">
+          <h1>Unlocker</h1>
+          <p>Remove paywall overlays and blur restrictions on supported sites.</p>
+        </header>
+
+        <div class="qol-list">
+          <label class="qol-card" for="spotifyUnlockerToggle">
+            <div class="qol-info">
+              <div class="qol-title">Spotify Unlocker</div>
+              <div class="qol-desc">Hide Spotify Premium upsell overlays in the web player and Picture-in-Picture miniplayer.</div>
+            </div>
+            <span class="switch">
+              <input id="spotifyUnlockerToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <label class="qol-card" for="chessigmaUnlockerToggle">
+            <div class="qol-info">
+              <div class="qol-title">Chessigma Unlocker</div>
+              <div class="qol-desc">Track page elements on chessigma.com and remove blur filters above 2.5px.</div>
+            </div>
+            <span class="switch">
+              <input id="chessigmaUnlockerToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <label class="qol-card" for="mobbinUnlockerToggle">
+            <div class="qol-info">
+              <div class="qol-title">Mobbin Unlocker</div>
+              <div class="qol-desc">Track page elements on mobbin.com and remove blur and backdrop-blur filters above 2.5px.</div>
+            </div>
+            <span class="switch">
+              <input id="mobbinUnlockerToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+        </div>
+      </section>
+
       <section id="tab-automation" class="tab-panel" hidden>
         <header class="panel-header">
           <h1>Automation</h1>
@@ -234,7 +266,7 @@
                 <div class="automation-slider-header">
                   <div class="qol-info">
                     <div class="qol-title">Max Searches</div>
-                    <div class="qol-desc">Maximum number of searches to perform per run (3–50).</div>
+                    <div class="qol-desc">Maximum number of searches to perform per run (3-50) ±2.</div>
                   </div>
                   <span id="bingMaxSearchesValue" class="count-pill">32</span>
                 </div>
@@ -358,6 +390,18 @@
                   <span class="slider"></span>
                 </span>
               </label>
+
+              <div id="bingDevTestCard" class="protection-card" hidden>
+                <div class="qol-info">
+                  <div class="qol-title">Developer Tests</div>
+                  <div class="qol-desc">Open a Rewards page and run its card automation directly.</div>
+                </div>
+                <div class="about-backup-actions">
+                  <button id="bingTestEarnBtn" type="button" class="row-btn">Run Earn Page Automation</button>
+                  <button id="bingTestDashboardBtn" type="button" class="row-btn">Run Dashboard Page Automation</button>
+                </div>
+                <div id="bingDevTestNotice" class="about-backup-notice" hidden></div>
+              </div>
             </div>
           </div>
         </div>
@@ -716,6 +760,17 @@
             </div>
             <span class="switch">
               <input id="showExperimentalToggle" type="checkbox">
+              <span class="slider"></span>
+            </span>
+          </label>
+
+          <label class="about-exp-card" for="devModeToggle">
+            <div class="about-exp-copy">
+              <span class="qol-title">Developer Mode</span>
+              <span class="qol-desc">Show developer test controls in Settings.</span>
+            </div>
+            <span class="switch">
+              <input id="devModeToggle" type="checkbox">
               <span class="slider"></span>
             </span>
           </label>

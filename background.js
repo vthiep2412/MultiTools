@@ -19,6 +19,10 @@ const WARNING_PATH = 'protection/unicode-warning.html';
 const BYPASS_BANNER_PATH = 'protection/bypass-banner.html';
 const SPOTIFY_SCRIPT_ID = 'spotify-unlocker';
 const SPOTIFY_MATCHES = ['https://open.spotify.com/*'];
+const CHESSIGMA_SCRIPT_ID = 'chessigma-unlocker';
+const CHESSIGMA_MATCHES = ['https://chessigma.com/*', 'https://*.chessigma.com/*'];
+const MOBBIN_SCRIPT_ID = 'mobbin-unlocker';
+const MOBBIN_MATCHES = ['https://mobbin.com/*', 'https://*.mobbin.com/*'];
 const FP_SHIELD_SCRIPT_ID = 'fingerprint-shield';
 const MAIN_GUARDS_SCRIPT_ID = 'main-guards';
 const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
@@ -710,6 +714,36 @@ async function syncSpotifyUnlocker(enabled) {
   }
 }
 
+async function syncBlurUnlocker(scriptId, matches, enabled) {
+  const definition = enabled
+    ? {
+        matches,
+        js: ['content/blur-unlocker.js'],
+        runAt: 'document_idle',
+        world: 'ISOLATED',
+        allFrames: true,
+        matchOriginAsFallback: true
+      }
+    : null;
+
+  await replaceDynamicContentScript(scriptId, definition);
+
+  if (definition) {
+    await injectScriptIntoMatchingTabs(matches, definition.js, true);
+    return;
+  }
+
+  const tabs = await chrome.tabs.query({ url: matches });
+  for (const tab of tabs) {
+    if (typeof tab.id !== 'number' || tab.discarded) continue;
+    try {
+      await chrome.tabs.sendMessage(tab.id, { type: 'DISABLE_BLUR_UNLOCKER' });
+    } catch {
+      // Ignore tabs without an injected listener.
+    }
+  }
+}
+
 function removeAllContextMenus() {
   return new Promise((resolve) => {
     try {
@@ -876,6 +910,8 @@ function enqueueQolSync() {
   const run = qolSyncQueue.then(async () => {
     const state = await getState();
     let spotifyError = null;
+    let chessigmaError = null;
+    let mobbinError = null;
     let tabMenuResult = { ok: true, error: null };
     let qolGuardsError = null;
     let youtubeControlsError = null;
@@ -883,12 +919,16 @@ function enqueueQolSync() {
 
     const [
       spotifyOutcome,
+      chessigmaOutcome,
+      mobbinOutcome,
       menuOutcome,
       qolGuardsOutcome,
       youtubeOutcome,
       autoBypassOutcome
     ] = await Promise.allSettled([
       syncSpotifyUnlocker(state.qol.spotifyUnlocker),
+      syncBlurUnlocker(CHESSIGMA_SCRIPT_ID, CHESSIGMA_MATCHES, state.qol.chessigmaUnlocker),
+      syncBlurUnlocker(MOBBIN_SCRIPT_ID, MOBBIN_MATCHES, state.qol.mobbinUnlocker),
       syncTabFreezeMenu(state.qol),
       syncQolGuards(state.qol),
       syncYouTubeControls(state.qol),
@@ -898,6 +938,16 @@ function enqueueQolSync() {
     if (spotifyOutcome.status === 'rejected') {
       spotifyError = spotifyOutcome.reason?.message || String(spotifyOutcome.reason);
       console.error('[Multitools] Spotify unlocker sync error:', spotifyOutcome.reason);
+    }
+
+    if (chessigmaOutcome.status === 'rejected') {
+      chessigmaError = chessigmaOutcome.reason?.message || String(chessigmaOutcome.reason);
+      console.error('[Multitools] Chessigma unlocker sync error:', chessigmaOutcome.reason);
+    }
+
+    if (mobbinOutcome.status === 'rejected') {
+      mobbinError = mobbinOutcome.reason?.message || String(mobbinOutcome.reason);
+      console.error('[Multitools] Mobbin unlocker sync error:', mobbinOutcome.reason);
     }
 
     if (menuOutcome.status === 'fulfilled') {
@@ -927,6 +977,8 @@ function enqueueQolSync() {
 
     return {
       spotifyError,
+      chessigmaError,
+      mobbinError,
       tabMenuResult,
       qolGuardsError,
       youtubeControlsError,
@@ -1583,18 +1635,18 @@ function enqueueProtectionSync() {
   return protectionSyncQueue;
 }
 
-function getNextAlarmTimestamp(scheduleTime) {
+function getNextAlarmTimestamp(scheduleTime, minAfterNowMs = 0) {
   const [hh, mm] = String(scheduleTime || '09:00').split(':').map(Number);
   const now = new Date();
   const target = new Date(now);
   target.setHours(Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0, 0);
-  if (target.getTime() <= now.getTime()) {
+  while (target.getTime() <= now.getTime() + minAfterNowMs) {
     target.setDate(target.getDate() + 1);
   }
   return target.getTime();
 }
 
-function enqueueBingAutomationSync() {
+function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
   const run = bingSyncQueue.then(async () => {
     const state = await getState();
     const bing = state.automation?.bing;
@@ -1614,7 +1666,7 @@ function enqueueBingAutomationSync() {
 
     if (enabled && bing?.scheduleEnabled) {
       await chrome.alarms.create(BING_AUTOMATE_ALARM, {
-        when: getNextAlarmTimestamp(bing.scheduleTime),
+        when: getNextAlarmTimestamp(bing.scheduleTime, afterScheduledRun ? 60_000 : 0),
         periodInMinutes: 1440
       });
     }
@@ -1775,7 +1827,7 @@ async function runBingAutomation(source = 'manual') {
   if (!state.automation?.bing?.enabled) {
     return { ok: false, error: 'Bing Automate is disabled.' };
   }
-  await enqueueBingAutomationSync();
+  await enqueueBingAutomationSync({ afterScheduledRun: source === 'scheduled' });
   await clearAllBingAutomationTabs();
   const startedAt = Date.now();
   await chrome.storage.local.set({
@@ -1826,7 +1878,7 @@ async function runBingAutomation(source = 'manual') {
   const seed = seedQueries[Math.floor(Math.random() * seedQueries.length)];
   const tab = await chrome.tabs.create({
     url: `https://www.bing.com/search?q=${encodeURIComponent(seed)}&form=STARTSCRIPT`,
-    active: true
+    active: false
   });
   await registerBingOwnerTab(tab.id);
   return { ok: true, tabId: tab.id };
@@ -1843,6 +1895,47 @@ async function stopBingAutomation() {
     }
   });
   return { ok: true };
+}
+
+async function runBingPageTest(page) {
+  const targetUrl =
+    page === 'earn'
+      ? 'https://rewards.bing.com/earn'
+      : page === 'dashboard'
+        ? 'https://rewards.bing.com/dashboard'
+        : null;
+  if (!targetUrl) {
+    return { ok: false, error: 'Invalid test page.' };
+  }
+  const state = await getState();
+  if (!state.devMode) {
+    return { ok: false, error: 'Developer Mode is disabled.' };
+  }
+  if (!state.automation?.bing?.enabled) {
+    return { ok: false, error: 'Bing Automate is disabled.' };
+  }
+  await enqueueBingAutomationSync();
+  await clearAllBingAutomationTabs();
+  const startedAt = Date.now();
+  const tabsToClose = state.automation.bing.autoCloseWhenDone
+    ? [{ url: targetUrl, timeout: jitterAutomationMs(5000, 500) }]
+    : [];
+  await chrome.storage.local.set({
+    bingAutomationRuntime: {
+      running: true,
+      searches: [],
+      tabsToClose,
+      nextTurnAt: null,
+      startedAt,
+      devTestPage: page
+    }
+  });
+  const tab = await chrome.tabs.create({
+    url: targetUrl,
+    active: true
+  });
+  await registerBingOwnerTab(tab.id);
+  return { ok: true, tabId: tab.id };
 }
 
 function isTrustedExtensionPage(sender) {
@@ -1955,10 +2048,30 @@ chrome.runtime.onInstalled.addListener((details) => {
   updateActionBadge();
 });
 
-chrome.runtime.onStartup.addListener(() => {
+async function checkMissedBingSchedule() {
+  const state = await getState();
+  const bing = state.automation?.bing;
+  if (!bing?.enabled || !bing?.scheduleEnabled) return;
+
+  const [hh, mm] = String(bing.scheduleTime || '09:00').split(':').map(Number);
+  const now = new Date();
+  const todayTarget = new Date(now);
+  todayTarget.setHours(Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0, 0);
+  if (now.getTime() < todayTarget.getTime()) return;
+
+  const localData = await chrome.storage.local.get(['bingAutomationMeta', 'bingAutomationRuntime']);
+  if (localData.bingAutomationRuntime?.running) return;
+  const lastRunAt = Number(localData.bingAutomationMeta?.lastRunAt || 0);
+  if (lastRunAt >= todayTarget.getTime() - 60_000) return;
+
+  await runBingAutomation('scheduled');
+}
+
+chrome.runtime.onStartup.addListener(async () => {
   enqueueQolSync();
   enqueueProtectionSync();
-  enqueueBingAutomationSync();
+  await enqueueBingAutomationSync();
+  await checkMissedBingSchedule();
   ensureUpdateCheckAlarm();
   runUpdateCheck({ force: false });
   updateActionBadge();
@@ -2345,6 +2458,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       if (message.type === 'STOP_BING_AUTOMATION') {
         const res = await stopBingAutomation();
+        sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'RUN_BING_PAGE_TEST') {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const res = await runBingPageTest(message.page);
         sendResponse(res);
         return;
       }
