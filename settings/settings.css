@@ -1209,9 +1209,15 @@
   color: var(--text-muted);
 }
 
+.update-version-strip[hidden],
 .update-ver-pill[hidden],
 .update-ver-arrow[hidden] {
   display: none;
+}
+
+.update-status-ok {
+  color: var(--success);
+  font-weight: 700;
 }
 
 .update-ver-label {

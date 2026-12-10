@@ -126,6 +126,8 @@ const showExperimentalToggle = document.getElementById('showExperimentalToggle')
 const devModeToggle = document.getElementById('devModeToggle');
 const aboutUpdateDot = document.getElementById('aboutUpdateDot');
 const updateStatusSummary = document.getElementById('updateStatusSummary');
+const updateVersionStrip = document.getElementById('updateVersionStrip');
+const updateCurrentPill = document.getElementById('updateCurrentPill');
 const updateCurrentVer = document.getElementById('updateCurrentVer');
 const updateArrowIcon = document.getElementById('updateArrowIcon');
 const updateAvailablePill = document.getElementById('updateAvailablePill');
@@ -149,6 +151,7 @@ const aboutIconBtn = document.getElementById('aboutIconBtn');
 
 let currentState = null;
 let latestUpdateState = null;
+let updateCheckInFlight = false;
 let draggedToolId = null;
 
 function switchTab(tabName) {
@@ -159,6 +162,9 @@ function switchTab(tabName) {
     const active = key === tabName;
     panel.hidden = !active;
     panel.classList.toggle('active', active);
+  }
+  if (tabName === 'about') {
+    runUpdateCheck();
   }
 }
 
@@ -1231,6 +1237,8 @@ function renderUpdateState(state, transientError = '') {
     updateStatusSummary.textContent = checkedLabel
       ? `New release found · Checked ${checkedLabel}`
       : 'A newer release is available on GitHub.';
+    updateVersionStrip.hidden = false;
+    updateCurrentPill.hidden = false;
     updateArrowIcon.hidden = false;
     updateAvailablePill.hidden = false;
     updateAvailablePill.classList.add('is-available');
@@ -1238,19 +1246,23 @@ function renderUpdateState(state, transientError = '') {
     updateAvailableVer.textContent = `v${state.latestVersion}`;
     openUpdateModalBtn.hidden = false;
   } else if (state?.status === 'up-to-date') {
-    updateStatusSummary.textContent = checkedLabel
-      ? `Up to date · Checked ${checkedLabel}`
-      : 'Up to date with the latest release.';
-    updateArrowIcon.hidden = false;
-    updateAvailablePill.hidden = false;
-    updateAvailablePill.classList.add('is-current');
-    updateAvailableLabel.textContent = 'Latest';
-    updateAvailableVer.textContent = `v${state.latestVersion || currentVersion}`;
+    const okLabel = document.createElement('strong');
+    okLabel.className = 'update-status-ok';
+    okLabel.textContent = 'Up to date';
+    updateStatusSummary.replaceChildren(
+      okLabel,
+      document.createTextNode(
+        checkedLabel ? ` · Checked ${checkedLabel}` : ' with the latest release.'
+      )
+    );
+    updateVersionStrip.hidden = true;
     openUpdateModalBtn.hidden = true;
   } else if (state?.status === 'no-releases') {
     updateStatusSummary.textContent = checkedLabel
       ? `No releases published yet · Checked ${checkedLabel}`
       : 'No releases published yet.';
+    updateVersionStrip.hidden = false;
+    updateCurrentPill.hidden = false;
     updateArrowIcon.hidden = true;
     updateAvailablePill.hidden = false;
     updateAvailablePill.classList.add('is-muted');
@@ -1259,6 +1271,8 @@ function renderUpdateState(state, transientError = '') {
     openUpdateModalBtn.hidden = true;
   } else {
     updateStatusSummary.textContent = 'Check GitHub Releases for newer versions.';
+    updateVersionStrip.hidden = false;
+    updateCurrentPill.hidden = false;
     updateArrowIcon.hidden = true;
     updateAvailablePill.hidden = true;
     openUpdateModalBtn.hidden = true;
@@ -1635,7 +1649,9 @@ function openUpdateModal(state) {
   closeBtn.focus();
 }
 
-checkUpdatesBtn.addEventListener('click', async () => {
+async function runUpdateCheck() {
+  if (updateCheckInFlight) return;
+  updateCheckInFlight = true;
   checkUpdatesBtn.disabled = true;
   checkUpdatesBtn.textContent = 'Checking...';
   setUpdateNotice();
@@ -1645,9 +1661,14 @@ checkUpdatesBtn.addEventListener('click', async () => {
   } catch (err) {
     setUpdateNotice(err?.message || 'Failed to check for updates.', 'error');
   } finally {
+    updateCheckInFlight = false;
     checkUpdatesBtn.disabled = false;
     checkUpdatesBtn.textContent = 'Check';
   }
+}
+
+checkUpdatesBtn.addEventListener('click', () => {
+  runUpdateCheck();
 });
 
 openUpdateModalBtn.addEventListener('click', () => {

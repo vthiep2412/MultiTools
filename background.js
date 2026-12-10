@@ -826,6 +826,7 @@ async function clearChessigmaCookiesForTab(tab) {
 
   const unique = new Map();
   for (const c of [...domainCookies, ...apiCookies]) {
+    if (!String(c.name || '').startsWith('cs_board')) continue;
     const key = `${c.name}|${c.domain}|${c.path}`;
     if (!unique.has(key)) unique.set(key, c);
   }
