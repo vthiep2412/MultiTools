@@ -44,22 +44,19 @@
     return true;
   }
 
-  if (!writeBootAttr(false)) {
-    const observer = new MutationObserver(() => {
-      if (document.documentElement) {
+  let bootPublished = writeBootAttr(false);
+  if (!bootPublished) {
+    const tryPublish = () => {
+      if (bootPublished || !document.documentElement) return;
+      bootPublished = writeBootAttr(devMode);
+      if (bootPublished) {
         observer.disconnect();
-        writeBootAttr(devMode);
+        document.removeEventListener('DOMContentLoaded', tryPublish, true);
       }
-    });
+    };
+    const observer = new MutationObserver(tryPublish);
     observer.observe(document, { childList: true });
-    document.addEventListener(
-      'DOMContentLoaded',
-      () => {
-        observer.disconnect();
-        writeBootAttr(devMode);
-      },
-      { once: true }
-    );
+    document.addEventListener('DOMContentLoaded', tryPublish, true);
   }
 
   chrome.storage.local
@@ -67,7 +64,6 @@
     .then((data) => {
       devMode = Boolean(data?.devMode);
       if (devMode) {
-        writeBootAttr(true);
         logDebug('initialized (devMode=true)');
       }
     })
@@ -76,7 +72,6 @@
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local' || !changes.devMode) return;
     devMode = Boolean(changes.devMode.newValue);
-    writeBootAttr(devMode);
     logDebug('devMode changed:', devMode);
   });
 

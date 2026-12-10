@@ -93,6 +93,9 @@
   const flushPending = () => {
     rafId = 0;
     if (!enabled || pendingEls.size === 0) return;
+    for (const el of modified.keys()) {
+      if (!el.isConnected) modified.delete(el);
+    }
     const batch = Array.from(pendingEls);
     pendingEls.clear();
     for (const el of batch) {

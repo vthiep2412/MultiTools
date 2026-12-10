@@ -38,22 +38,19 @@
     return true;
   }
 
-  if (!publishBootAttrs()) {
-    const observer = new MutationObserver(() => {
-      if (document.documentElement) {
+  let bootPublished = publishBootAttrs();
+  if (!bootPublished) {
+    const tryPublish = () => {
+      if (bootPublished || !document.documentElement) return;
+      bootPublished = publishBootAttrs();
+      if (bootPublished) {
         observer.disconnect();
-        publishBootAttrs();
+        document.removeEventListener('DOMContentLoaded', tryPublish, true);
       }
-    });
+    };
+    const observer = new MutationObserver(tryPublish);
     observer.observe(document, { childList: true });
-    document.addEventListener(
-      'DOMContentLoaded',
-      () => {
-        observer.disconnect();
-        publishBootAttrs();
-      },
-      { once: true }
-    );
+    document.addEventListener('DOMContentLoaded', tryPublish, true);
   }
 
   let protectionState = {

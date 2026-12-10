@@ -778,23 +778,27 @@ async function syncInfHumanMove(enabled) {
       }
     : null;
 
-  await replaceDynamicContentScript(INF_HUMAN_MOVE_BRIDGE_ID, bridgeDef);
-  await replaceDynamicContentScript(INF_HUMAN_MOVE_MAIN_ID, mainDef);
+  const wasEnabled =
+    (await chrome.scripting.getRegisteredContentScripts({ ids: [INF_HUMAN_MOVE_MAIN_ID] }))
+      .length > 0;
 
-  if (enabled) {
+  await replaceDynamicContentScript(INF_HUMAN_MOVE_MAIN_ID, mainDef);
+  await replaceDynamicContentScript(INF_HUMAN_MOVE_BRIDGE_ID, bridgeDef);
+
+  if (enabled && !wasEnabled) {
     const tabs = await chrome.tabs.query({ url: CHESSIGMA_MATCHES });
     for (const tab of tabs) {
       if (typeof tab.id !== 'number' || tab.discarded) continue;
       try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: false },
-          files: ['content/inf-human-move-bridge.js'],
-          world: 'ISOLATED'
+          files: ['content/inf-human-move-main.js'],
+          world: 'MAIN'
         });
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: false },
-          files: ['content/inf-human-move-main.js'],
-          world: 'MAIN'
+          files: ['content/inf-human-move-bridge.js'],
+          world: 'ISOLATED'
         });
       } catch {
         // Ignore restricted or transitioning tabs.
@@ -1008,6 +1012,7 @@ function enqueueQolSync() {
     const state = await getState();
     let spotifyError = null;
     let chessigmaError = null;
+    let infHumanMoveError = null;
     let mobbinError = null;
     let tabMenuResult = { ok: true, error: null };
     let qolGuardsError = null;
@@ -1017,6 +1022,7 @@ function enqueueQolSync() {
     const [
       spotifyOutcome,
       chessigmaOutcome,
+      infHumanMoveOutcome,
       mobbinOutcome,
       menuOutcome,
       qolGuardsOutcome,
@@ -1041,6 +1047,12 @@ function enqueueQolSync() {
     if (chessigmaOutcome.status === 'rejected') {
       chessigmaError = chessigmaOutcome.reason?.message || String(chessigmaOutcome.reason);
       console.error('[Multitools] Chessigma unlocker sync error:', chessigmaOutcome.reason);
+    }
+
+    if (infHumanMoveOutcome.status === 'rejected') {
+      infHumanMoveError =
+        infHumanMoveOutcome.reason?.message || String(infHumanMoveOutcome.reason);
+      console.error('[Multitools] Inf Human Move sync error:', infHumanMoveOutcome.reason);
     }
 
     if (mobbinOutcome.status === 'rejected') {
@@ -1076,6 +1088,7 @@ function enqueueQolSync() {
     return {
       spotifyError,
       chessigmaError,
+      infHumanMoveError,
       mobbinError,
       tabMenuResult,
       qolGuardsError,
