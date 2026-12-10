@@ -91,7 +91,7 @@
 
   function isTargetUrl(rawUrl) {
     try {
-      const parsed = new URL(String(rawUrl || ''), location.origin);
+      const parsed = new URL(String(rawUrl || ''), document.baseURI || location.href);
       return parsed.pathname === TARGET_PATH;
     } catch {
       return false;
@@ -149,7 +149,13 @@
     const wrappedFetch = maskAsNative(
       ({
         fetch(...args) {
-          const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url;
+          const input = args[0];
+          const reqUrl =
+            typeof Request === 'function' && input instanceof Request
+              ? input.url
+              : input != null
+                ? String(input)
+                : '';
           const promise = origFetch.apply(this, args);
           if (isTargetUrl(reqUrl)) {
             logDebug('intercepted fetch:', reqUrl);
@@ -179,12 +185,23 @@
 
   // Hook XMLHttpRequest
   const xhrUrls = new WeakMap();
+  const xhrListeners = new WeakMap();
+  const nativeRemoveEventListener = EventTarget.prototype.removeEventListener;
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
+
+  function detachXhrListener(xhr) {
+    const prev = xhrListeners.get(xhr);
+    if (prev) {
+      nativeRemoveEventListener.call(xhr, 'loadend', prev);
+      xhrListeners.delete(xhr);
+    }
+  }
 
   const wrappedOpen = maskAsNative(
     ({
       open(method, url, ...rest) {
+        detachXhrListener(this);
         xhrUrls.set(this, url);
         return origOpen.call(this, method, url, ...rest);
       }
@@ -195,12 +212,23 @@
   const wrappedSend = maskAsNative(
     ({
       send(...args) {
+        detachXhrListener(this);
         const trackedUrl = xhrUrls.get(this);
         if (isTargetUrl(trackedUrl)) {
           logDebug('intercepted XHR:', trackedUrl);
-          nativeAddEventListener.call(this, 'loadend', () => notifyBridge('xhr'), { once: true });
+          const onLoadEnd = () => {
+            xhrListeners.delete(this);
+            notifyBridge('xhr');
+          };
+          xhrListeners.set(this, onLoadEnd);
+          nativeAddEventListener.call(this, 'loadend', onLoadEnd, { once: true });
         }
-        return origSend.apply(this, args);
+        try {
+          return origSend.apply(this, args);
+        } catch (err) {
+          detachXhrListener(this);
+          throw err;
+        }
       }
     }).send,
     'send'

@@ -124,15 +124,17 @@
     origDocAddListener.call(document, evtName, onSeedSync, true);
   };
 
-  const bootRaw = document.documentElement?.getAttribute?.(BOOT_ATTR);
-  if (bootRaw) {
+  function readBootAttr() {
+    const bootRaw = document.documentElement?.getAttribute?.(BOOT_ATTR);
+    if (!bootRaw) return false;
     document.documentElement.removeAttribute(BOOT_ATTR);
     bindSeedListener(bootRaw);
-  } else {
-    const onBoot = (event) => {
-      const evtName = event?.detail?.s;
-      if (typeof evtName === 'string' && evtName) {
-        bindSeedListener(evtName);
+    return Boolean(seedEventName);
+  }
+
+  if (!readBootAttr()) {
+    const onBoot = () => {
+      if (readBootAttr()) {
         origDocRemoveListener.call(document, BOOT_EVT, onBoot, true);
       }
     };

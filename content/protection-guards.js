@@ -20,28 +20,41 @@
   const SEED_EVENT = `_${randHex(6)}`;
   const BRIDGE_AUTH = randHex(16);
 
-  if (document.documentElement) {
+  function clearBootAttrs() {
+    document.documentElement?.removeAttribute('data-__fsb');
+    document.documentElement?.removeAttribute('data-__mgb');
+  }
+
+  function publishBootAttrs() {
+    if (!document.documentElement) return false;
     document.documentElement.setAttribute('data-__fsb', SEED_EVENT);
     document.documentElement.setAttribute(
       'data-__mgb',
       JSON.stringify({ p: PROMPT_EVENT, d: DECISION_EVENT, c: CONFIG_EVENT, k: BRIDGE_AUTH })
     );
-    const clearBootAttrs = () => {
-      document.documentElement?.removeAttribute('data-__fsb');
-      document.documentElement?.removeAttribute('data-__mgb');
-    };
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', clearBootAttrs, { once: true });
-    } else {
-      setTimeout(clearBootAttrs, 0);
-    }
+    document.dispatchEvent(new CustomEvent('__fsb_init'));
+    document.dispatchEvent(new CustomEvent('__mgb_init'));
+    queueMicrotask(clearBootAttrs);
+    return true;
   }
-  document.dispatchEvent(new CustomEvent('__fsb_init', { detail: { s: SEED_EVENT } }));
-  document.dispatchEvent(
-    new CustomEvent('__mgb_init', {
-      detail: { p: PROMPT_EVENT, d: DECISION_EVENT, c: CONFIG_EVENT, k: BRIDGE_AUTH }
-    })
-  );
+
+  if (!publishBootAttrs()) {
+    const observer = new MutationObserver(() => {
+      if (document.documentElement) {
+        observer.disconnect();
+        publishBootAttrs();
+      }
+    });
+    observer.observe(document, { childList: true });
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        observer.disconnect();
+        publishBootAttrs();
+      },
+      { once: true }
+    );
+  }
 
   let protectionState = {
     fingerprintMode: 'standard',

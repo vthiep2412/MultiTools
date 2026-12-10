@@ -2543,7 +2543,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       if (message.type === 'CLEAR_CHESSIGMA_COOKIES') {
-        if (!isChessigmaUrl(sender.tab?.url)) {
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          !isChessigmaUrl(sender.tab?.url)
+        ) {
           sendResponse({ ok: false, error: 'Unauthorized origin.' });
           return;
         }

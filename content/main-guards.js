@@ -81,19 +81,21 @@
 
   const BOOT_ATTR = 'data-__mgb';
   const BOOT_EVT = '__mgb_init';
-  const bootRaw = document.documentElement?.getAttribute?.(BOOT_ATTR);
-  if (bootRaw) {
+  function readBootAttr() {
+    const bootRaw = document.documentElement?.getAttribute?.(BOOT_ATTR);
+    if (!bootRaw) return false;
     document.documentElement.removeAttribute(BOOT_ATTR);
     try {
       bindBridge(JSON.parse(bootRaw));
+      return Boolean(bridgeAuth);
     } catch {
-      // Ignore malformed bootstrap payload.
+      return false;
     }
-  } else {
-    const onBoot = (event) => {
-      const ch = event?.detail;
-      if (ch && ch.k) {
-        bindBridge(ch);
+  }
+
+  if (!readBootAttr()) {
+    const onBoot = () => {
+      if (readBootAttr()) {
         nativeRemoveEventListener.call(document, BOOT_EVT, onBoot, true);
       }
     };

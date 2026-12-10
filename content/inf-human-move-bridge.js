@@ -29,26 +29,37 @@
   const NOTIFY_EVENT = `_${randHex(6)}`;
   const BRIDGE_AUTH = randHex(16);
 
+  function clearBootAttr() {
+    document.documentElement?.removeAttribute(BOOT_ATTR);
+  }
+
   function writeBootAttr(isDev) {
-    if (!document.documentElement) return;
+    if (!document.documentElement) return false;
     document.documentElement.setAttribute(
       BOOT_ATTR,
       JSON.stringify({ e: NOTIFY_EVENT, k: BRIDGE_AUTH, d: Boolean(isDev) })
     );
+    document.dispatchEvent(new CustomEvent(BOOT_EVT));
+    queueMicrotask(clearBootAttr);
+    return true;
   }
 
-  writeBootAttr(false);
-  document.dispatchEvent(new CustomEvent(BOOT_EVT));
-
-  if (document.documentElement) {
-    const clearBootAttr = () => {
-      document.documentElement?.removeAttribute(BOOT_ATTR);
-    };
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', clearBootAttr, { once: true });
-    } else {
-      setTimeout(clearBootAttr, 0);
-    }
+  if (!writeBootAttr(false)) {
+    const observer = new MutationObserver(() => {
+      if (document.documentElement) {
+        observer.disconnect();
+        writeBootAttr(devMode);
+      }
+    });
+    observer.observe(document, { childList: true });
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        observer.disconnect();
+        writeBootAttr(devMode);
+      },
+      { once: true }
+    );
   }
 
   chrome.storage.local
@@ -57,7 +68,6 @@
       devMode = Boolean(data?.devMode);
       if (devMode) {
         writeBootAttr(true);
-        document.dispatchEvent(new CustomEvent(BOOT_EVT));
         logDebug('initialized (devMode=true)');
       }
     })
@@ -67,7 +77,6 @@
     if (areaName !== 'local' || !changes.devMode) return;
     devMode = Boolean(changes.devMode.newValue);
     writeBootAttr(devMode);
-    document.dispatchEvent(new CustomEvent(BOOT_EVT));
     logDebug('devMode changed:', devMode);
   });
 
