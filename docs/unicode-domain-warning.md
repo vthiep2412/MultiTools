@@ -2,11 +2,11 @@
 
 A full-page warning shown before you open a domain whose browser encoding can hide its real name.
 
-Homograph attacks use characters that look like Latin letters: `аpple.com` with a Cyrillic `а`, or a right-to-left override that makes `evil.com` display as `moc.elive`. Chrome renders these as Punycode (`xn--…`) or, in some cases, as readable Unicode. This guard decodes the hostname locally and stops the navigation when the result looks disguised.
+Homograph attacks use characters that look like Latin letters: `apple.com` spelled with a Cyrillic `a` (`U+0430`), or a right-to-left override that makes `evil.com` display as `moc.elive`. Chrome renders these as Punycode (`xn--...`) or, in some cases, as readable Unicode. This guard decodes the hostname locally and stops the navigation when the result looks disguised.
 
 ## Enable it
 
-Settings → Protection → **Unicode Domain Warning**. On by default.
+Settings -> Protection -> **Unicode Domain Warning**. On by default.
 
 The setting is `protection.unicodeDomainWarning` in `chrome.storage.local`.
 
@@ -18,7 +18,7 @@ The setting is `protection.unicodeDomainWarning` in `chrome.storage.local`.
 | --- | --- |
 | `Punycode (IDN) domain` | Any hostname label starts with `xn--` |
 | `Non-ASCII Unicode characters in domain` | Non-ASCII characters in the raw hostname or in the decoded hostname |
-| `Right-to-left or bidirectional Unicode detected` | Bidi control characters (`U+061C`, `U+200E`, `U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`) anywhere in the URL, or RTL script characters (`U+0590`–`U+08FF`, `U+FB1D`–`U+FDFF`, `U+FE70`–`U+FEFF`) in the decoded hostname |
+| `Right-to-left or bidirectional Unicode detected` | Bidi control characters (`U+061C`, `U+200E`, `U+200F`, `U+202A`-`U+202E`, `U+2066`-`U+2069`) anywhere in the URL, or RTL script characters (`U+0590`-`U+08FF`, `U+FB1D`-`U+FDFF`, `U+FE70`-`U+FEFF`) in the decoded hostname |
 
 Decoding is a local implementation of RFC 3492. No DNS lookup and no network request is involved, so the check still runs offline and cannot leak the URL to a third party.
 
@@ -36,11 +36,11 @@ The tab is then replaced with `protection/unicode-warning.html` and four query p
 
 ## The warning page
 
-- **Current domain** — the decoded form: Punycode expanded and bidi controls stripped.
-- **Actual domain** — the raw hostname from the URL, lowercased.
-- **Reason pill** — why it was flagged.
-- **Close Tab** — closes the tab.
-- **Enter** — opens a confirmation modal naming the raw domain. **Go Back** cancels; **Confirm & Enter** allow-lists the domain for the session and navigates to the original URL.
+- **Current domain** - the decoded form: Punycode expanded and bidi controls stripped.
+- **Actual domain** - the raw hostname from the URL, lowercased.
+- **Reason pill** - why it was flagged.
+- **Close Tab** - closes the tab.
+- **Enter** - opens a confirmation modal naming the raw domain. **Go Back** cancels; **Confirm & Enter** allow-lists the domain for the session and navigates to the original URL.
 
 `Enter` is disabled when the target is not a valid HTTP(S) URL. The tab is closed through the worker (`CLOSE_WARNING_TAB`), falling back to `window.close()` if messaging fails.
 
@@ -48,9 +48,9 @@ The tab is then replaced with `protection/unicode-warning.html` and four query p
 
 Confirming entry writes the raw hostname to `chrome.storage.session` under `allowedUnicodeDomains`. It is:
 
-- **Session-scoped** — cleared when the browser restarts.
-- **Per exact hostname** — allowing `xn--80ak6aa92e.com` does not allow any other Punycode domain, and does not cover subdomains.
-- **Not revocable from the UI** — there is no list or remove button. Restart the browser to clear it.
+- **Session-scoped** - cleared when the browser restarts.
+- **Per exact hostname** - allowing `xn--80ak6aa92e.com` does not allow any other Punycode domain, and does not cover subdomains.
+- **Not revocable from the UI** - there is no list or remove button. Restart the browser to clear it.
 
 ## Limitations
 

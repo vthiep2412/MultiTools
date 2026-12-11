@@ -139,7 +139,7 @@
       <section id="tab-arrange" class="tab-panel active">
         <header class="panel-header">
           <h1>Tools Arrange</h1>
-          <p>Drag tools into the Enabled area to show and order them in the popup, or move them back to remove.</p>
+          <p>Drag tools between Enabled and Available to set popup tools and order.</p>
         </header>
 
         <div class="arrange-section">
@@ -172,7 +172,7 @@
                 <span class="qol-title">Tab Freeze</span>
                 <span class="experimental-badge">Experimental</span>
               </div>
-              <div class="qol-desc">Enable Freeze This Tab in the browser tab right-click menu to pause background scripts and save CPU without reloading (does not reduce RAM usage).</div>
+              <div class="qol-desc">Add "Freeze This Tab" to the tab menu to pause inactive tabs without reloading.</div>
               <div id="tabDebugFreezeNotice" class="qol-notice" hidden></div>
             </div>
             <span class="switch">
@@ -184,7 +184,7 @@
           <label class="qol-card" for="tabFreezeToggle">
             <div class="qol-info">
               <div class="qol-title">Tab Unload</div>
-              <div class="qol-desc">Enable Unload This Tab in the browser tab right-click menu to release memory on unused tabs.</div>
+              <div class="qol-desc">Add "Unload This Tab" to the tab menu to free memory on unused tabs.</div>
               <div id="tabFreezeNotice" class="qol-notice" hidden></div>
             </div>
             <span class="switch">
@@ -196,7 +196,7 @@
           <label class="qol-card" for="autoBypassBlockedToggle">
             <div class="qol-info">
               <div class="qol-title">Auto Bypass Blocked Page</div>
-              <div class="qol-desc">Automatically redirect HTTP/2 protocol errors and blocked or paywalled article pages to RemovePaywall, and show a bypass banner on other blocked pages.</div>
+              <div class="qol-desc">Open failed loads and blocked article pages in <a class="inline-service-link" href="https://www.removepaywall.com/" target="_blank" rel="noopener noreferrer">RemovePaywall</a>, or show a bypass banner.</div>
             </div>
             <span class="switch">
               <input id="autoBypassBlockedToggle" type="checkbox">
@@ -214,7 +214,7 @@
             <label class="qol-card" for="blockCtrlSSaveToggle">
               <div class="qol-info">
                 <div class="qol-title">Block Ctrl+S Save Dialog</div>
-                <div class="qol-desc">Prevent Ctrl+S / Cmd+S from opening the browser "Save Page As" dialog across all sites and frames, while letting web apps keep their own Ctrl+S shortcuts.</div>
+                <div class="qol-desc">Block the browser "Save Page As" dialog on Ctrl+S / Cmd+S while keeping site shortcuts working.</div>
               </div>
               <span class="switch">
                 <input id="blockCtrlSSaveToggle" type="checkbox">
@@ -225,7 +225,7 @@
             <label class="qol-card" for="blockCtrlDFavoriteToggle">
               <div class="qol-info">
                 <div class="qol-title">Block Ctrl+D Favorite Dialog</div>
-                <div class="qol-desc">Prevent Ctrl+D / Cmd+D from opening the browser bookmark / favorite dialog across all sites and frames, while letting web apps keep their own Ctrl+D shortcuts.</div>
+                <div class="qol-desc">Block the browser bookmark dialog on Ctrl+D / Cmd+D while keeping site shortcuts working.</div>
               </div>
               <span class="switch">
                 <input id="blockCtrlDFavoriteToggle" type="checkbox">
@@ -236,7 +236,7 @@
             <label class="qol-card" for="blockMouseSideNavToggle">
               <div class="qol-info">
                 <div class="qol-title">Disable Mouse Side-Button Navigation</div>
-                <div class="qol-desc">Block browser Back and Forward navigation triggered by mouse side buttons on web pages so you can use side buttons freely without accidental page changes.</div>
+                <div class="qol-desc">Prevent mouse side buttons from triggering browser Back and Forward navigation.</div>
               </div>
               <span class="switch">
                 <input id="blockMouseSideNavToggle" type="checkbox">
@@ -255,7 +255,7 @@
             <label class="qol-card" for="youtubeShortControlToggle">
               <div class="qol-info">
                 <div class="qol-title">Extend Short Control</div>
-                <div class="qol-desc">Seek ±2.5s with A / D or Left / Right arrows, step frames with , / ., and pause/resume with Spacebar on YouTube Shorts.</div>
+                <div class="qol-desc">Seek +/-2.5s with <kbd>A</kbd> / <kbd>D</kbd> or <kbd>Left</kbd> / <kbd>Right</kbd>, step frames with <kbd class="kbd-punct kbd-comma">,</kbd> / <kbd class="kbd-punct">.</kbd>, and play/pause with <kbd>Space</kbd> on YouTube Shorts.</div>
               </div>
               <span class="switch">
                 <input id="youtubeShortControlToggle" type="checkbox">
@@ -269,7 +269,7 @@
                   <span class="qol-title">Extend Video Control</span>
                   <span class="experimental-badge">Experimental</span>
                 </div>
-                <div class="qol-desc">Seek ±5s with A / D or Left / Right arrows and step frames with , / . on YouTube watch pages.</div>
+                <div class="qol-desc">Seek +/-5s with <kbd>A</kbd> / <kbd>D</kbd> or <kbd>Left</kbd> / <kbd>Right</kbd> and step frames with <kbd class="kbd-punct kbd-comma">,</kbd> / <kbd class="kbd-punct">.</kbd> on YouTube watch pages.</div>
               </div>
               <span class="switch">
                 <input id="youtubeVideoControlToggle" type="checkbox">
@@ -301,7 +301,7 @@
           <label class="qol-card" for="chessigmaUnlockerToggle">
             <div class="qol-info">
               <div class="qol-title">Chessigma Unlocker</div>
-              <div class="qol-desc">Track page elements on chessigma.com and remove blur filters above 2.5px.</div>
+              <div class="qol-desc">Remove blur overlays on chessigma.com.</div>
             </div>
             <span class="switch">
               <input id="chessigmaUnlockerToggle" type="checkbox">
@@ -312,7 +312,7 @@
           <label class="qol-card" for="infHumanMoveToggle">
             <div class="qol-info">
               <div class="qol-title">Inf Human Move</div>
-              <div class="qol-desc">Reset client human-move taste state and clear chessigma.com cookies after each request.</div>
+              <div class="qol-desc">Reset human-move usage limits on chessigma.com.</div>
             </div>
             <span class="switch">
               <input id="infHumanMoveToggle" type="checkbox">
@@ -323,7 +323,7 @@
           <label class="qol-card" for="mobbinUnlockerToggle">
             <div class="qol-info">
               <div class="qol-title">Mobbin Unlocker</div>
-              <div class="qol-desc">Track page elements on mobbin.com and remove blur and backdrop-blur filters above 2.5px.</div>
+              <div class="qol-desc">Remove blur overlays on mobbin.com.</div>
             </div>
             <span class="switch">
               <input id="mobbinUnlockerToggle" type="checkbox">
@@ -348,7 +348,7 @@
             <label class="qol-card" for="bingAutoEnabledToggle">
               <div class="qol-info">
                 <div class="qol-title">Enable Bing Automate</div>
-                <div class="qol-desc">Enable automated Bing searches and Rewards daily activity collection. Turn on to configure and reveal Bing Automate in Tools Arrange.</div>
+                <div class="qol-desc">Run automated Bing searches and Rewards daily activities.</div>
               </div>
               <span class="switch">
                 <input id="bingAutoEnabledToggle" type="checkbox">
@@ -379,7 +379,7 @@
                 <div class="automation-slider-header">
                   <div class="qol-info">
                     <div class="qol-title">Max Searches</div>
-                    <div class="qol-desc">Maximum number of searches to perform per run (3-50) ±2.</div>
+                    <div class="qol-desc">Target searches per run (3-50, random -1 to +2, min 3).</div>
                   </div>
                   <span id="bingMaxSearchesValue" class="count-pill">32</span>
                 </div>
@@ -389,10 +389,10 @@
               <div class="protection-card">
                 <div class="automation-slider-header">
                   <div class="qol-info">
-                    <div class="qol-title">Range Time</div>
-                    <div class="qol-desc">Random wait duration between searches in seconds (1–60s).</div>
+                    <div class="qol-title">Search Delay</div>
+                    <div class="qol-desc">Random wait between searches (1-60s).</div>
                   </div>
-                  <span id="bingTimeoutRangeValue" class="count-pill">12–25s</span>
+                  <span id="bingTimeoutRangeValue" class="count-pill">12-25s</span>
                 </div>
                 <div class="dual-range-wrap">
                   <div class="dual-range-track"></div>
@@ -406,7 +406,7 @@
                 <label class="automation-switch-row" for="bingRandomRestToggle">
                   <div class="qol-info">
                     <div class="qol-title">Random Rest</div>
-                    <div class="qol-desc">Pause automation randomly during a search run for more natural pacing.</div>
+                    <div class="qol-desc">Add random pauses during a search run.</div>
                   </div>
                   <span class="switch">
                     <input id="bingRandomRestToggle" type="checkbox">
@@ -419,9 +419,9 @@
                     <div class="automation-slider-header">
                       <div class="qol-info">
                         <div class="qol-title">Rest Time</div>
-                        <div class="qol-desc">Random rest duration in minutes (1–15m).</div>
+                        <div class="qol-desc">Random rest duration (1-15m).</div>
                       </div>
-                      <span id="bingRestTimeRangeValue" class="count-pill">5–10m</span>
+                      <span id="bingRestTimeRangeValue" class="count-pill">5-10m</span>
                     </div>
                     <div class="dual-range-wrap">
                       <div class="dual-range-track"></div>
@@ -435,9 +435,9 @@
                     <div class="automation-slider-header">
                       <div class="qol-info">
                         <div class="qol-title">Rest Count</div>
-                        <div class="qol-desc">Random number of rests taken per run (1–4).</div>
+                        <div class="qol-desc">Number of rests per run (1-4).</div>
                       </div>
-                      <span id="bingRestCountRangeValue" class="count-pill">1–2</span>
+                      <span id="bingRestCountRangeValue" class="count-pill">1-2</span>
                     </div>
                     <div class="dual-range-wrap">
                       <div class="dual-range-track"></div>
@@ -450,7 +450,7 @@
                   <label class="automation-switch-row" for="bingRestClickLinksToggle">
                     <div class="qol-info">
                       <div class="qol-title">Open Extra Links During Rest</div>
-                      <div class="qol-desc">Randomly open additional search result links inside the page during each rest.</div>
+                      <div class="qol-desc">Open additional search result links during each rest.</div>
                     </div>
                     <span class="switch">
                       <input id="bingRestClickLinksToggle" type="checkbox">
@@ -462,8 +462,8 @@
 
               <label class="qol-card" for="bingOpenRandomLinkToggle">
                 <div class="qol-info">
-                  <div class="qol-title">Open Random Link in Iframe</div>
-                  <div class="qol-desc">Open a random search result link in an embedded iframe after each search.</div>
+                  <div class="qol-title">Open Random Result Link</div>
+                  <div class="qol-desc">Open a random search result on each search page.</div>
                 </div>
                 <span class="switch">
                   <input id="bingOpenRandomLinkToggle" type="checkbox">
@@ -496,7 +496,7 @@
               <label class="qol-card" for="bingOpenPointBreakdownToggle">
                 <div class="qol-info">
                   <div class="qol-title">Open Point Breakdown</div>
-                  <div class="qol-desc">Open the Bing Rewards earn page in a new tab after completing the final search.</div>
+                  <div class="qol-desc">Open the Bing Rewards page when reaching the final search.</div>
                 </div>
                 <span class="switch">
                   <input id="bingOpenPointBreakdownToggle" type="checkbox">
@@ -523,7 +523,7 @@
       <section id="tab-protection" class="tab-panel" hidden>
         <header class="panel-header">
           <h1>Protection</h1>
-          <p>Privacy and security guards that protect pages, credentials, and your browser profile.</p>
+          <p>Guards for browser fingerprinting, pages, and credentials.</p>
         </header>
 
         <div id="protectionNotice" class="protection-global-notice" hidden></div>
@@ -537,7 +537,7 @@
             <div class="protection-card-top">
               <div>
                 <div class="qol-title">Fingerprint Protection</div>
-                <div class="qol-desc">Normalize identifying browser details so your profile blends in with common desktop users.</div>
+                <div class="qol-desc">Mask identifying browser details to blend in with common desktop profiles.</div>
               </div>
               <div id="fpModeGroup" class="segmented-group" role="radiogroup" aria-label="Fingerprint Protection Mode">
                 <button type="button" class="seg-btn" data-fp-mode="off">Off</button>
@@ -568,7 +568,7 @@
             <label class="qol-card" for="unicodeWarningToggle">
               <div class="qol-info">
                 <div class="qol-title">Unicode Domain Warning</div>
-                <div class="qol-desc">Show a full-screen warning before entering Punycode, non-ASCII, or reverse-Unicode lookalike domains.</div>
+                <div class="qol-desc">Warn before opening lookalike domains that use hidden or foreign characters.</div>
               </div>
               <span class="switch">
                 <input id="unicodeWarningToggle" type="checkbox">
@@ -579,7 +579,7 @@
             <label class="qol-card" for="clipboardGuardToggle">
               <div class="qol-info">
                 <div class="qol-title">Clipboard &amp; Hidden-Text Copy Guard</div>
-                <div class="qol-desc">Alert when a page alters highlighted text on copy or embeds hidden characters inside your selection.</div>
+                <div class="qol-desc">Warn when a page alters copied text or hides extra text in a selection.</div>
               </div>
               <span class="switch">
                 <input id="clipboardGuardToggle" type="checkbox">
@@ -612,7 +612,7 @@
             <label class="qol-card" for="fullscreenLoginToggle">
               <div class="qol-info">
                 <div class="qol-title">Fullscreen Login Spoof Guard</div>
-                <div class="qol-desc">Display a persistent warning bar if a page enters fullscreen while showing a password prompt.</div>
+                <div class="qol-desc">Warn when a fullscreen page shows a password prompt.</div>
               </div>
               <span class="switch">
                 <input id="fullscreenLoginToggle" type="checkbox">
@@ -623,7 +623,7 @@
             <label class="qol-card" for="clickfixGuardToggle">
               <div class="qol-info">
                 <div class="qol-title">ClickFix / Fake CAPTCHA Payload Guard</div>
-                <div class="qol-desc">Block and warn when a page silently writes shell or loader commands to your clipboard.</div>
+                <div class="qol-desc">Block and warn when a page silently copies shell commands to your clipboard.</div>
               </div>
               <span class="switch">
                 <input id="clickfixGuardToggle" type="checkbox">
@@ -645,7 +645,7 @@
             <label class="qol-card" for="blobDataCredToggle">
               <div class="qol-info">
                 <div class="qol-title">Blob &amp; Data URL Credential Guard</div>
-                <div class="qol-desc">Block password and payment forms served inside local blob or data URLs.</div>
+                <div class="qol-desc">Block login and payment forms inside local blob: or data: pages.</div>
               </div>
               <span class="switch">
                 <input id="blobDataCredToggle" type="checkbox">
@@ -667,7 +667,7 @@
             <div class="qol-card">
               <div class="qol-info">
                 <div class="qol-title">Wildcard postMessage Token Leak Guard</div>
-                <div class="qol-desc">Protect JWTs and bearer tokens broadcast via wildcard cross-frame messages.</div>
+                <div class="qol-desc">Block or redact auth tokens sent in unrestricted cross-frame messages.</div>
               </div>
               <select id="postMessageModeSelect" class="qol-select" aria-label="Wildcard postMessage Token Leak Guard">
                 <option value="off">Off</option>
@@ -679,7 +679,7 @@
             <label class="qol-card" for="reverseTabnabToggle">
               <div class="qol-info">
                 <div class="qol-title">Reverse Tabnabbing &amp; Background Nav Guard</div>
-                <div class="qol-desc">Strip cross-origin opener links and alert if a background tab redirects unexpectedly.</div>
+                <div class="qol-desc">Prevent opened tabs from hijacking their opener, and warn on background redirects.</div>
               </div>
               <span class="switch">
                 <input id="reverseTabnabToggle" type="checkbox">
@@ -699,7 +699,7 @@
             <div class="protection-card-top">
               <div>
                 <div class="qol-title">Extra Anti-Tracking &amp; Anti-Detection</div>
-                <div class="qol-desc">Blocks mouse tracking, tab visibility checks, devtools traps, and fullscreen hooks. Runs only on added sites to avoid extra overhead.</div>
+                <div class="qol-desc">Blocks mouse tracking, visibility checks, fullscreen detection, and devtools traps.</div>
               </div>
               <div id="extraAntiTrackingGroup" class="segmented-group" role="radiogroup" aria-label="Extra Anti-Tracking">
                 <button type="button" class="seg-btn" data-extra-at="off">Off</button>
@@ -710,7 +710,7 @@
           </div>
 
           <div id="extraAntiTrackingBox" class="protection-card extra-at-box" hidden>
-            <div class="qol-desc">Sites listed here run Extra Anti-Tracking at page load. Open tabs should be reloaded after changes.</div>
+            <div class="qol-desc">Sites listed here enable Extra Anti-Tracking. Reload open tabs after changes.</div>
             <div class="allowlist-input-row">
               <input id="extraAntiTrackingInput" class="text-input" type="text" placeholder="example.com" aria-label="Domain for extra anti-tracking">
               <button id="addExtraAntiTrackingBtn" type="button" class="row-btn primary">Add Site</button>
@@ -727,7 +727,7 @@
           </div>
 
           <div class="protection-card">
-            <div class="qol-desc">Sites listed here bypass fingerprint blending and page input guards. Open tabs should be reloaded after changes.</div>
+            <div class="qol-desc">Sites listed here bypass protection guards. Reload open tabs after changes.</div>
             <div class="allowlist-input-row">
               <input id="allowlistInput" class="text-input" type="text" placeholder="example.com" aria-label="Domain to trust">
               <button id="addAllowlistBtn" type="button" class="row-btn primary">Add Site</button>
@@ -746,7 +746,7 @@
       <section id="tab-appearance" class="tab-panel" hidden>
         <header class="panel-header">
           <h1>Appearance</h1>
-          <p>Customize theme mode and the primary accent color across MultiTools.</p>
+          <p>Choose a color mode and accent color.</p>
         </header>
 
         <div class="protection-section">
@@ -757,7 +757,7 @@
           <div class="protection-card appearance-card">
             <div>
               <div class="qol-title">Color Mode</div>
-              <div class="qol-desc">Follow your operating system theme or lock MultiTools to Dark or Light mode.</div>
+              <div class="qol-desc">Match your system theme or pick Dark or Light mode.</div>
             </div>
 
             <div id="themePillGroup" class="theme-pill-group" role="radiogroup" aria-label="Color Mode">
@@ -801,7 +801,7 @@
           <div class="protection-card appearance-card">
             <div>
               <div class="qol-title">Accent Color</div>
-              <div class="qol-desc">Choose any primary color. Buttons, active navigation, switches, sliders, and icons adapt automatically.</div>
+              <div class="qol-desc">Choose an accent color for buttons, switches, and active controls.</div>
             </div>
 
             <div class="color-picker-row">
@@ -924,7 +924,7 @@
                   <span class="update-ver-label">Current</span>
                   <strong id="updateCurrentVer" class="update-ver-value"></strong>
                 </span>
-                <span id="updateArrowIcon" class="update-ver-arrow" aria-hidden="true" hidden>&rarr;</span>
+                <span id="updateArrowIcon" class="update-ver-arrow" aria-hidden="true" hidden>-&gt;</span>
                 <span id="updateAvailablePill" class="update-ver-pill" hidden>
                   <span id="updateAvailableLabel" class="update-ver-label">Available</span>
                   <strong id="updateAvailableVer" class="update-ver-value"></strong>
@@ -952,8 +952,8 @@
 
           <label class="about-exp-card" for="showExperimentalToggle">
             <div class="about-exp-copy">
-              <span class="qol-title">Show Experimental Stuff</span>
-              <span class="qol-desc">Reveal unfinished or experimental switches in Settings.</span>
+              <span class="qol-title">Show Experimental Features</span>
+              <span class="qol-desc">Show unfinished or experimental settings.</span>
             </div>
             <span class="switch">
               <input id="showExperimentalToggle" type="checkbox">

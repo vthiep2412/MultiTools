@@ -70,19 +70,19 @@ function createPlayingPill() {
 
 function formatVolumeText(volume, mono) {
   const base = volume === 0 ? 'Muted (0%)' : `${volume}%`;
-  return mono ? `${base} · Mono` : base;
+  return mono ? `${base} | Mono` : base;
 }
 
 function formatCompactValue(volume, mono) {
   const base = volume === 0 ? '0%' : `${volume}%`;
-  return mono ? `${base} · M` : base;
+  return mono ? `${base} | M` : base;
 }
 
 function getLevelHint(volume, mono) {
-  if (volume === 0) return 'Captured · Muted';
-  if (volume > 100) return mono ? 'Boosted + Limiter · Mono' : 'Boosted + Limiter';
-  if (volume < 100) return mono ? 'Reduced · Mono' : 'Reduced';
-  return mono ? '100% · Mono active' : 'Default (passthrough)';
+  if (volume === 0) return 'Muted';
+  if (volume > 100) return mono ? 'Boosted | Mono' : 'Boosted';
+  if (volume < 100) return mono ? 'Reduced | Mono' : 'Reduced';
+  return mono ? '100% | Mono' : 'Default';
 }
 
 function createAudioEditorControls(tabInfo, {
@@ -112,7 +112,7 @@ function createAudioEditorControls(tabInfo, {
   const badgeBtn = document.createElement('button');
   badgeBtn.type = 'button';
   badgeBtn.className = 'volume-badge';
-  badgeBtn.title = 'Click to type exact percentage (0–200)';
+  badgeBtn.title = 'Click to type exact percentage (0-200)';
   badgeSlot.appendChild(badgeBtn);
 
   topRow.append(hint, badgeSlot);
@@ -128,7 +128,7 @@ function createAudioEditorControls(tabInfo, {
   slider.step = '1';
   slider.value = String(currentVolume);
   slider.setAttribute('aria-label', `Volume percentage for ${tabInfo.title}`);
-  slider.title = 'Drag, scroll wheel (±5%), or double-click for 100%';
+  slider.title = 'Drag, scroll wheel (+/-5%), or double-click for 100%';
 
   const scale = document.createElement('div');
   scale.className = 'slider-scale';
@@ -216,7 +216,7 @@ function createAudioEditorControls(tabInfo, {
     badgeBtn.disabled = captureBlocked;
 
     if (captureBlocked) {
-      showError('Browser internal pages cannot be audio-captured.');
+      showError('Audio cannot be controlled on browser internal pages.');
     }
   };
 
@@ -252,7 +252,7 @@ function createAudioEditorControls(tabInfo, {
       const tabMuteFallbackBtn = document.createElement('button');
       tabMuteFallbackBtn.type = 'button';
       tabMuteFallbackBtn.className = 'status-action-btn';
-      tabMuteFallbackBtn.textContent = currentChromeMuted ? 'Unmute Tab' : 'Chrome Mute';
+      tabMuteFallbackBtn.textContent = currentChromeMuted ? 'Unmute Tab' : 'Mute Tab';
       tabMuteFallbackBtn.addEventListener('click', async () => {
         const res = await chrome.runtime.sendMessage({
           type: 'TOGGLE_CHROME_MUTE',
@@ -513,7 +513,7 @@ async function createSoundControlCard() {
   resetAllBtn.type = 'button';
   resetAllBtn.className = 'reset-all-btn';
   resetAllBtn.textContent = 'Reset All';
-  resetAllBtn.title = 'Reset all altered tabs in this window to 100% and restore muted tabs';
+  resetAllBtn.title = 'Reset all altered tabs in this window to 100% and end solo';
   resetAllBtn.hidden = true;
 
   header.append(headerLeft, resetAllBtn);
@@ -616,7 +616,7 @@ async function createSoundControlCard() {
       otherSummary.className = 'other-pages-summary';
       otherSummary.textContent =
         summaryParts.length > 0
-          ? summaryParts.join(' · ')
+          ? summaryParts.join(' | ')
           : playingCount > 0
             ? 'Current playing'
             : '';
@@ -678,8 +678,8 @@ async function createSoundControlCard() {
         } else if (tabItem.altered) {
           const pausedPill = document.createElement('span');
           pausedPill.className = 'state-pill altered';
-          pausedPill.textContent = 'Altered · Silent';
-          pausedPill.title = 'Audio paused — remains listed until reset to 100%';
+          pausedPill.textContent = 'Altered | Silent';
+          pausedPill.title = 'Audio paused - remains listed until reset to 100%';
           rowSub.appendChild(pausedPill);
         }
 

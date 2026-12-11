@@ -1,39 +1,49 @@
-# Tab Freeze / Unload
+# Tab Unload & Freeze
 
-A context menu item that drops an unused tab out of memory while keeping it in the tab strip.
+Context menu actions that drop an unused tab out of memory (**Unload This Tab**) or pause background execution (**Freeze This Tab**) while keeping the tab in the tab strip.
 
-Chrome calls this **discarding**. The tab's renderer is destroyed, memory is released, and selecting the tab reloads it from its URL.
+Chrome calls unloading **discarding**: the tab's renderer is destroyed, memory is released, and selecting the tab reloads it from its URL. **Tab Freeze** (experimental) uses the Chrome Debugger `Page.setWebLifecycleState` command to pause scripts without unloading RAM, and automatically unfreezes when you switch back to the tab.
 
 ## Enable it
 
-Settings → QOL → **Tab Freeze / Unload**. Off by default; enable it to create the menu item.
+Settings -> QOL:
 
-When enabled, the worker creates one context menu item, **Unload This Tab**, shown on tab right-click and on the extension action icon. Turning the setting off clears all extension context menus.
+- **Tab Unload** (`qol.tabFreezeMenu`) - off by default; creates **Unload This Tab** on tab right-click and on the extension action icon.
+- **Tab Freeze** (`qol.tabDebugFreezeMenu`, shown when **Show Experimental Features** is enabled) - off by default; creates **Freeze This Tab** on tab right-click and on the extension action icon.
+
+Turning these settings off recreates only the default **Open Settings** action menu item.
 
 ## Use it
 
-Right-click the tab (or the toolbar icon) and choose **Unload This Tab**.
+Right-click the tab (or the toolbar icon) and choose **Unload This Tab** or **Freeze This Tab**.
 
-What happens:
+What happens for **Unload This Tab**:
 
-1. If the target tab is the active tab, the worker activates a nearby tab first. Preference order: the next non-discarded tab to the right, then any non-discarded tab, then the first tab in the window. Discarding the active tab is allowed by Chrome, but switching first avoids a visible blank flash. If the window has only one tab, the operation aborts.
-2. The worker replaces the tab's favicon with a generated "unloaded" icon: the site icon at 45% opacity with a blue dot in the bottom-right corner. If the favicon cannot be fetched within one second, a grey circle is drawn instead.
+1. If the target tab is active, the worker switches to another tab first (next non-discarded tab to the right, any non-discarded tab, or the first tab in the window). If the window has only one tab, the operation aborts and shows an error notification.
+2. The worker replaces the tab's favicon with a generated unloaded icon: the site icon at 45% opacity with a blue dot in the bottom-right corner. If the favicon cannot be fetched within one second, a grey circle is drawn instead.
 3. `chrome.tabs.discard(tabId)` runs. The favicon injection and snapshot are given 350 ms, capped at 1.5 s total, so a blocked injection cannot stall the discard.
 4. The tab reloads on next activation.
 
-The blue dot is drawn from a canvas at 16–64 px depending on the source favicon size, so it stays legible in the tab strip.
+What happens for **Freeze This Tab**:
+
+1. Switches away from the tab if active (aborting with a notification if it is the only open tab or already unloaded).
+2. Prepends `[Frozen] ` to the page title and sets a purple-dot favicon.
+3. Attaches `chrome.debugger` (`1.3`) and sets `Page.setWebLifecycleState` to `frozen`.
+4. Restores `active` state, detaches the debugger, and restores the original title and favicon when the tab is activated, navigated, or focused.
+
+The indicator dot is drawn from a canvas at 16-64 px depending on the source favicon size so it stays legible in the tab strip.
 
 ## What it does not do
 
 - It does not close tabs and does not delete history.
-- It does not restore scroll position or form state. Chrome reloads the URL; anything held only in the page's memory is gone.
-- It does not run on non-HTTP(S) tabs. `chrome://`, `edge://`, extension pages, and `about:` URLs are skipped before any favicon work.
+- **Unload This Tab** does not restore scroll position or in-memory form state; Chrome reloads the URL on activation.
+- Favicon/title marking does not run on non-HTTP(S) tabs (`chrome://`, `edge://`, extension pages, `about:` URLs).
 
-## When discard is refused
+## When actions fail
 
-`chrome.tabs.discard` rejects for protected and system tabs, pinned tabs in some configurations, tabs with an active modal or capture, and tabs Chrome itself considers ineligible. The worker catches the rejection and leaves the tab intact. There is no error dialog.
+`chrome.tabs.discard` and `chrome.debugger.attach` can reject on protected/system pages, pinned or captured tabs, or already-attached targets. The worker catches failures, cleans up temporary freeze markers, and displays a browser notification via `chrome.notifications.create`.
 
-Chrome may also auto-discard tabs on its own under memory pressure. The unloaded icon is only added by this extension; tabs Chrome discards on its own keep their normal favicon.
+Chrome may also auto-discard tabs under memory pressure; those tabs keep their normal favicon.
 
 ## Interaction with Sound Control
 
@@ -44,5 +54,6 @@ When a tab is discarded, `handleTabUpdatedAudioSync` sees `changeInfo.discarded 
 | Setting | Storage | Default |
 | --- | --- | --- |
 | `qol.tabFreezeMenu` | `chrome.storage.local` | `false` |
+| `qol.tabDebugFreezeMenu` | `chrome.storage.local` | `false` |
 
-Changing the toggle sends `SYNC_QOL`, which removes existing menus and recreates the item only if the setting is still on. `chrome.contextMenus.ContextType.TAB` is feature-detected; browsers without it still get the item on the action icon.
+Changing either toggle sends `SYNC_QOL`, which removes existing menus, creates `Open Settings`, and creates the enabled tab menu items. `chrome.contextMenus.ContextType.TAB` is feature-detected; browsers without it still get the items on the action icon.

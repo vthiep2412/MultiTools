@@ -36,7 +36,7 @@ export const TOOLS = [
   {
     id: 'sound-control',
     name: 'Sound Control',
-    description: 'Boost tab volume up to 200% without changing pitch, or reduce down to 0% (mute).',
+    description: 'Adjust tab volume from 0% to 200% with mono and solo controls.',
     hiddenInPopup: false
   },
   {
@@ -61,63 +61,63 @@ export const FINGERPRINT_OPTION_META = [
   {
     key: 'navigatorClamp',
     label: 'Hardware & Battery Blending',
-    description: 'Normalize CPU core count, touch points, network hint, and report a static 100% desktop battery state.',
+    description: 'Standardize reported CPU cores, touch support, network hint, and battery status.',
     risk: 'safe',
     flagFile: 'content/fp-flags/navigator.js'
   },
   {
     key: 'mediaDevicesMask',
     label: 'Media Device Count Masking',
-    description: 'Return a generic 1-mic / 1-speaker / 1-camera stub until camera or microphone permission is granted.',
+    description: 'Hide real microphone, speaker, and camera counts until permission is granted.',
     risk: 'safe',
     flagFile: 'content/fp-flags/media-devices.js'
   },
   {
     key: 'webrtcIpGuard',
     label: 'WebRTC Local Candidate Guard',
-    description: 'Strip private and local mDNS ICE candidates from WebRTC session descriptions and candidate events.',
+    description: 'Block local network IP leaks through WebRTC connections.',
     risk: 'safe',
     flagFile: 'content/fp-flags/webrtc.js'
   },
   {
     key: 'screenNormalize',
     label: 'Screen Depth & Chrome Alignment',
-    description: 'Normalize color/pixel depth to 24-bit and align taskbar/window chrome dimensions without changing viewport size.',
+    description: 'Standardize reported screen depth and taskbar dimensions.',
     risk: 'safe',
     flagFile: 'content/fp-flags/screen.js'
   },
   {
     key: 'webglNormalize',
     label: 'WebGL GPU Profile Blending',
-    description: 'Report a common OS-matched GPU vendor/renderer string and cap noisy shader limits.',
+    description: 'Mask GPU hardware details with a common desktop profile.',
     risk: 'moderate',
     flagFile: 'content/fp-flags/webgl.js'
   },
   {
     key: 'canvasFarble',
     label: 'Session-Consistent Canvas Farbling',
-    description: 'Apply deterministic 1-bit pixel perturbation per site and browser session on Canvas readbacks.',
+    description: 'Add slight per-session noise to canvas outputs to prevent tracking.',
     risk: 'moderate',
     flagFile: 'content/fp-flags/canvas.js'
   },
   {
     key: 'audioFarble',
     label: 'Session-Consistent Audio Farbling',
-    description: 'Apply deterministic inaudible micro-offsets per site and browser session on AudioContext readbacks.',
+    description: 'Add slight inaudible per-session noise to audio outputs to prevent tracking.',
     risk: 'moderate',
     flagFile: 'content/fp-flags/audio.js'
   },
   {
     key: 'screenResolutionClamp',
     label: 'Screen Resolution Bucketing',
-    description: 'Clamp screen.width and screen.height to 1920x1080. May affect responsive fullscreen layouts.',
+    description: 'Set reported screen resolution to a common desktop size. May affect fullscreen layouts.',
     risk: 'risky',
     flagFile: 'content/fp-flags/screen-res.js'
   },
   {
     key: 'fontRestrict',
     label: 'Local Font Probing Restriction',
-    description: 'Restrict document.fonts probing to core system fonts and site-loaded @font-face fonts. May alter typography.',
+    description: 'Limit font probing to standard system and page fonts. May affect custom font detection.',
     risk: 'risky',
     flagFile: 'content/fp-flags/fonts.js'
   }

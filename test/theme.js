@@ -31,8 +31,8 @@
       const protectedOpener = window.opener === null;
       banner.innerHTML = `<h2>Reverse Tabnabbing Check</h2><div class="log">${
         protectedOpener
-          ? 'PASS: window.opener is null — Reverse Tabnabbing Guard stripped the opener.'
-          : 'FAIL: window.opener is PRESENT — Reverse Tabnabbing Guard is OFF or site is trusted.'
+          ? 'PASS: window.opener is null - Reverse Tabnabbing Guard stripped the opener.'
+          : 'FAIL: window.opener is PRESENT - Reverse Tabnabbing Guard is OFF or site is trusted.'
       }</div>`;
       wrap.insertBefore(banner, topbar.nextSibling);
     }

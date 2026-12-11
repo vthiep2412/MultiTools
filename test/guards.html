@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Page &amp; Input Guards Tests — MultiTools</title>
+  <title>Page &amp; Input Guards Tests - MultiTools</title>
   <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
   <link rel="stylesheet" href="test.css">
 </head>
@@ -13,7 +13,7 @@
       <h1>Page &amp; Input Guards Test Lab</h1>
       <div class="topbar-right">
         <nav class="nav-links">
-          <a href="index.html">← Hub</a>
+          <a href="index.html">&lt;- Hub</a>
           <a href="sound-qol.html">Sound &amp; QOL</a>
           <a href="fingerprint.html">Fingerprint</a>
           <a href="anti-tracking.html">Extra Anti-Tracking</a>
@@ -121,7 +121,7 @@
 
     <section id="tabnab" class="card">
       <h2>Reverse Tabnabbing &amp; Background Nav Guard</h2>
-      <p>Opens a cross-origin tab (<code>localhost</code> &harr; <code>127.0.0.1</code>) with <code>rel="opener"</code> or <code>window.open()</code>. When the guard is ON, <code>window.opener</code> in the new tab is forced to <code>null</code> so the opened page cannot hijack this tab.</p>
+      <p>Opens a cross-origin tab (<code>localhost</code> &lt;-&gt; <code>127.0.0.1</code>) with <code>rel="opener"</code> or <code>window.open()</code>. When the guard is ON, <code>window.opener</code> in the new tab is forced to <code>null</code> so the opened page cannot hijack this tab.</p>
       <div class="btn-row">
         <a id="tabnabLink" href="sound-qol.html?tabnab=1" target="_blank" rel="opener">Open Cross-Origin Link (rel="opener")</a>
         <button id="tabnabWinOpenBtn" type="button">Open Cross-Origin via window.open()</button>

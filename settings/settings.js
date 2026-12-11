@@ -282,15 +282,7 @@ function createToolRow(toolId, zone, index, total) {
   desc.textContent = tool.description;
 
   meta.append(name, desc);
-  if (zone === 'enabled') {
-    const orderBadge = document.createElement('span');
-    orderBadge.className = 'tool-order-badge';
-    orderBadge.textContent = String(index + 1);
-    orderBadge.title = `Popup slot ${index + 1}`;
-    left.append(handle, orderBadge, meta);
-  } else {
-    left.append(handle, meta);
-  }
+  left.append(handle, meta);
 
   const actions = document.createElement('div');
   actions.className = 'tool-row-actions';
@@ -525,7 +517,7 @@ function getBannerMeta(protection) {
   if (mode === 'strict' || hasRisky) {
     return {
       variant: 'warning',
-      text: 'Warning: High-impact protections (screen bucketing or font restriction) are active. Some editors, games, or verification checks may behave unexpectedly—add affected sites to Trusted Sites.'
+      text: 'Warning: High-impact protections (screen resolution or font restriction) are active. Add affected sites to Trusted Sites if layouts or checks break.'
     };
   }
   if (mode === 'standard') {
@@ -628,7 +620,7 @@ function renderDomainChipList(chipsEl, list, emptyText, onRemove, disabled = fal
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'chip-remove';
-    removeBtn.textContent = '×';
+    removeBtn.textContent = 'x';
     removeBtn.title = `Remove ${host}`;
     removeBtn.setAttribute('aria-label', `Remove ${host}`);
     removeBtn.disabled = disabled;
@@ -725,7 +717,7 @@ let resolvedManifestVersion = getExtensionVersion();
 
 function formatCurrentVersion() {
   const version = resolvedManifestVersion || getExtensionVersion();
-  return version ? `v${version}` : '—';
+  return version ? `v${version}` : '-';
 }
 
 function renderAboutInfo() {
@@ -811,6 +803,12 @@ blockMouseSideNavToggle.addEventListener('change', () => {
 autoBypassBlockedToggle.addEventListener('change', () => {
   saveQolAndSync({ autoBypassBlocked: autoBypassBlockedToggle.checked });
 });
+
+for (const link of document.querySelectorAll('.inline-service-link')) {
+  link.addEventListener('click', (event) => {
+    event.stopPropagation();
+  });
+}
 
 youtubeShortControlToggle.addEventListener('change', () => {
   saveQolAndSync({ youtubeShortControl: youtubeShortControlToggle.checked });
@@ -1219,7 +1217,7 @@ function updateDualRangeVisual({
   const maxPct = ((maxVal - minBound) / span) * 100;
   fillEl.style.left = `${minPct}%`;
   fillEl.style.width = `${Math.max(0, maxPct - minPct)}%`;
-  valueEl.textContent = `${minVal}–${maxVal}${suffix}`;
+  valueEl.textContent = `${minVal}-${maxVal}${suffix}`;
 }
 
 function bindDualRangeControl({
@@ -1513,7 +1511,7 @@ function renderUpdateState(state, transientError = '') {
 
   if (hasUpdate) {
     updateStatusSummary.textContent = checkedLabel
-      ? `New release found · Checked ${checkedLabel}`
+      ? `New release found - Checked ${checkedLabel}`
       : 'A newer release is available on GitHub.';
     updateVersionStrip.hidden = false;
     updateCurrentPill.hidden = false;
@@ -1530,14 +1528,14 @@ function renderUpdateState(state, transientError = '') {
     updateStatusSummary.replaceChildren(
       okLabel,
       document.createTextNode(
-        checkedLabel ? ` · Checked ${checkedLabel}` : ' with the latest release.'
+        checkedLabel ? ` - Checked ${checkedLabel}` : ' with the latest release.'
       )
     );
     updateVersionStrip.hidden = true;
     openUpdateModalBtn.hidden = true;
   } else if (state?.status === 'no-releases') {
     updateStatusSummary.textContent = checkedLabel
-      ? `No releases published yet · Checked ${checkedLabel}`
+      ? `No releases published yet - Checked ${checkedLabel}`
       : 'No releases published yet.';
     updateVersionStrip.hidden = false;
     updateCurrentPill.hidden = false;
@@ -1651,7 +1649,7 @@ function openUpdateModal(state) {
   closeBtn.type = 'button';
   closeBtn.className = 'update-modal-close';
   closeBtn.setAttribute('aria-label', 'Close update dialog');
-  closeBtn.textContent = '×';
+  closeBtn.textContent = 'x';
 
   header.append(heading, closeBtn);
 
@@ -1662,7 +1660,7 @@ function openUpdateModal(state) {
   pills.className = 'update-version-pills';
   const arrow = document.createElement('span');
   arrow.className = 'update-ver-arrow';
-  arrow.textContent = '→';
+  arrow.textContent = '->';
   pills.append(
     createVersionPill('Current', currentVersionLabel),
     arrow,

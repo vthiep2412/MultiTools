@@ -6,7 +6,7 @@ It is a display filter. It does not unlock audio, remove ads, or change your acc
 
 ## Enable it
 
-Settings → QOL → **Spotify Unlocker**. Off by default.
+Settings -> Unlocker -> **Spotify Unlocker**. Off by default.
 
 The toggle is `qol.spotifyUnlocker` in `chrome.storage.local`. Changing it sends `SYNC_QOL` to the worker, which re-applies the script registration.
 
@@ -26,7 +26,7 @@ The worker registers a dynamic content script through `chrome.scripting.register
 
 Turning the toggle on also injects the same file into Spotify tabs that are already open, so you do not have to reload them. Turning it off unregisters the script and injects a call to the controller's `disable()` into open Spotify tabs.
 
-The page avoids adding persistent `window` properties and coordinates re-injection and disabling through an internal event listener. Re-injecting calls `enable()` on the active controller instead of creating a second copy, so observers cannot stack up.
+The script avoids adding persistent `window` properties and coordinates re-injection and disabling through an internal event listener. Re-injecting calls `enable()` on the active controller instead of creating a second copy, so observers cannot stack up.
 
 ## What it hides
 
@@ -35,7 +35,7 @@ Two mechanisms run on every target document:
 1. **Class rule.** An unbranded `<style>` element sets `display: none !important` on `._MzIqkUqvXnFzs6PC5GL`. It is injected once per document and tracked in an internal `Set`.
 2. **Text match.** Elements whose `<span>` contains `You discovered a Premium feature` are hidden by walking two parents up and setting `display: none !important` on that container. Each hidden element is tracked in an internal `Map` (storing its prior `display` value) so it is only touched once without adding DOM attributes.
 
-An `MutationObserver` watches `document.documentElement` with `childList: true, subtree: true`, so overlays that appear after navigation or client-side route changes are caught. The first pass runs 100 ms after the script starts, or 100 ms after `DOMContentLoaded` if the document is still loading.
+A `MutationObserver` watches `document.documentElement` with `childList: true, subtree: true`, so overlays that appear after navigation or client-side route changes are caught. The first pass runs 100 ms after the script starts, or 100 ms after `DOMContentLoaded` if the document is still loading.
 
 ## Picture-in-Picture
 

@@ -147,3 +147,28 @@ input[type="range"].mt-range:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+.inline-service-link {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.inline-service-link:hover,
+.inline-service-link:focus-visible {
+  font-weight: 700;
+  text-decoration-color: currentColor;
+}
+
+:root[data-theme="dark"] .inline-service-link:hover,
+:root[data-theme="dark"] .inline-service-link:focus-visible {
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .inline-service-link:hover,
+:root[data-theme="light"] .inline-service-link:focus-visible {
+  color: #000000;
+}

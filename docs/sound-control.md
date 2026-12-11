@@ -6,8 +6,8 @@ Per-tab volume from 0% to 200%, with optional mono downmix and a solo mode that 
 
 Open the toolbar popup. The **Sound Control** card shows two groups:
 
-- **Current** — the active tab in the focused window.
-- **Other pages** — tabs that are audible, muted in Chrome, or have a non-default volume or mono setting.
+- **Current** - the active tab in the focused window.
+- **Other pages** - tabs that are audible, muted in Chrome, or have a non-default volume or mono setting.
 
 Click a tab row to expand its editor, or use the quick controls inline.
 
@@ -15,10 +15,10 @@ Click a tab row to expand its editor, or use the quick controls inline.
 
 | Control | Behaviour |
 | --- | --- |
-| Volume slider | 0–200, step 1. Keyboard arrows work when focused. Scroll wheel moves ±5%. Double-click resets to 100%. |
+| Volume slider | 0-200, step 1. Keyboard arrows work when focused. Scroll wheel moves +/-5%. Double-click resets to 100%. |
 | Percentage badge | Click to type an exact value between 0 and 200. |
 | `0%` / `100%` / `200%` | Presets for mute, default, and maximum boost. |
-| `Mono` | Forces a single output channel. The badge appends `· Mono`. |
+| `Mono` | Forces a single output channel. The badge appends `| Mono`. |
 | `Solo` / `Unsolo` | Mutes every other audible or altered tab in the window. Solo is disabled when no other tab qualifies. |
 | Speaker icon | Toggles Chrome's own tab mute, independent of the gain setting. The gain config is preserved. |
 | `Reset All` | Appears when any tab is altered or solo is active. Restores every tab to 100%, mono off, solo released. |
@@ -43,12 +43,12 @@ A one-time focus is the only friction. There is no prompt, no permission dialog,
 The audio is never resampled. Chrome captures the tab's media stream, the offscreen document constructs a Web Audio graph:
 
 ```
-MediaStreamSource → gain (channel count 1 or 2) → GainNode → DynamicsCompressor → destination
+MediaStreamSource -> gain (channel count 1 or 2) -> GainNode -> DynamicsCompressor -> destination
 ```
 
 - Volume is applied as linear gain: `volume / 100`, so 200% is a gain of 2.0.
 - Gain changes are applied with `setTargetAtTime(value, now, 0.015)` to avoid zipper noise while dragging.
-- Above 100% a limiter engages: threshold −1 dB, knee 6 dB, ratio 20:1, attack 2 ms, release 80 ms. At or below 100% the compressor is neutralized (threshold 0, knee 0, ratio 1) so normal playback is untouched.
+- Above 100% a limiter engages: threshold -1 dB, knee 6 dB, ratio 20:1, attack 2 ms, release 80 ms. At or below 100% the compressor is neutralized (threshold 0, knee 0, ratio 1) so normal playback is untouched.
 
 Boosted audio is therefore louder and softly limited rather than clipped. Extremely loud source material will still sound compressed at 200%; that is the limiter working as intended.
 
@@ -65,7 +65,7 @@ Solo is per-window in effect (the popup only offers tabs from the focused window
 
 ## Persistence
 
-Tab volume, mono, and solo live in `chrome.storage.session`. They survive service-worker restarts but not browser restarts. That is deliberate: a remembered 200% boost on the next launch is a support problem, not a feature.
+Tab volume, mono, and solo live in `chrome.storage.session`. They survive service-worker restarts but reset when the browser restarts, preventing unexpected volume boosts in later sessions.
 
 ## Limitations
 

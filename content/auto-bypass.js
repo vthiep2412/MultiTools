@@ -177,7 +177,7 @@
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'bx-close';
-    closeBtn.textContent = '×';
+    closeBtn.textContent = 'x';
     closeBtn.title = 'Dismiss';
     closeBtn.addEventListener('click', () => {
       dismissedForPage = true;

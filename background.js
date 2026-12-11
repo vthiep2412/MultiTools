@@ -1217,8 +1217,8 @@ async function markTabFrozen(tab) {
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: (href) => {
-        if (!document.title.startsWith('❄ ')) {
-          document.title = `❄ ${document.title}`;
+        if (!document.title.startsWith('[Frozen] ')) {
+          document.title = `[Frozen] ${document.title}`;
           window.__kfa = true;
         }
         if (!href) return;
@@ -1265,8 +1265,8 @@ async function restoreTabAfterUnfreeze(tabId) {
     await chrome.scripting.executeScript({
       target: { tabId },
       func: () => {
-        if (window.__kfa && document.title.startsWith('❄ ')) {
-          document.title = document.title.slice(2);
+        if (window.__kfa && document.title.startsWith('[Frozen] ')) {
+          document.title = document.title.slice(9);
         }
         delete window.__kfa;
 
@@ -1317,7 +1317,7 @@ async function switchAwayFromActiveTab(tab, actionLabel) {
   const otherTabs = windowTabs.filter((t) => t.id !== tab.id);
   if (otherTabs.length === 0) {
     await notifyTabActionFailed(
-      `MultiTools — Cannot ${actionLabel}`,
+      `MultiTools - Cannot ${actionLabel}`,
       `Cannot ${actionLabel.toLowerCase()} the only open tab in this window.`
     );
     return false;
@@ -1358,7 +1358,7 @@ async function debugFreezeSingleTab(tab) {
 
   if (tab.discarded) {
     const label = tab.title ? `"${tab.title}"` : 'This tab';
-    await notifyTabActionFailed('MultiTools — Cannot Freeze Tab', `${label} is already unloaded.`);
+    await notifyTabActionFailed('MultiTools - Cannot Freeze Tab', `${label} is already unloaded.`);
     return;
   }
 
@@ -1387,7 +1387,7 @@ async function debugFreezeSingleTab(tab) {
     const detail = err?.message ? ` (${err.message})` : '';
     const label = tab.title ? `"${tab.title}"` : 'This tab';
     await notifyTabActionFailed(
-      'MultiTools — Cannot Freeze Tab',
+      'MultiTools - Cannot Freeze Tab',
       `${label} could not be frozen${detail}.`
     );
   }
@@ -1416,7 +1416,7 @@ async function freezeSingleTab(tab) {
       if (!discardedTab?.discarded) {
         const label = tab.title ? `"${tab.title}"` : 'This tab';
         await notifyTabActionFailed(
-          'MultiTools — Cannot Unload Tab',
+          'MultiTools - Cannot Unload Tab',
           `${label} could not be unloaded by the browser.`
         );
       }
@@ -1424,7 +1424,7 @@ async function freezeSingleTab(tab) {
       const detail = err?.message ? ` (${err.message})` : '';
       const label = tab.title ? `"${tab.title}"` : 'This tab';
       await notifyTabActionFailed(
-        'MultiTools — Cannot Unload Tab',
+        'MultiTools - Cannot Unload Tab',
         `${label} could not be unloaded${detail}.`
       );
     }

@@ -237,7 +237,7 @@
     if (selector) {
       return {
         action: isListed ? 'redirect' : 'banner',
-        reason: `Blocked or paywall element detected (${selector})`,
+        reason: 'Blocked or paywall overlay detected',
         isListed
       };
     }

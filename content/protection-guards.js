@@ -468,7 +468,7 @@
 
   function truncatePreview(text, maxLen = 400) {
     const str = String(text || '');
-    return str.length > maxLen ? `${str.slice(0, maxLen)}…` : str;
+    return str.length > maxLen ? `${str.slice(0, maxLen)}...` : str;
   }
 
   document.addEventListener('copy', () => {
@@ -681,8 +681,8 @@
 
   function maskSecretPreview(raw) {
     const trimmed = String(raw || '').trim();
-    if (trimmed.length <= 14) return '••••••••••••';
-    return `${trimmed.slice(0, 6)}••••••••${trimmed.slice(-4)}`;
+    if (trimmed.length <= 14) return '************';
+    return `${trimmed.slice(0, 6)}********${trimmed.slice(-4)}`;
   }
 
   function insertTextIntoActiveTarget(target, text) {
@@ -967,7 +967,7 @@
       }
       openGuardModal({
         title: 'Suspicious Clipboard Write Blocked',
-        description: 'This page silently tried to write a shell or loader command to your clipboard (ClickFix / fake CAPTCHA pattern).',
+        description: 'This page silently tried to copy a shell command to your clipboard.',
         fields: [
           { label: 'Current site', value: location.hostname },
           { label: 'Attempted clipboard payload', value: truncatePreview(detail.payload) }
@@ -1012,7 +1012,7 @@
       }
       openGuardModal({
         title: 'Wildcard postMessage Token Leak',
-        description: 'This page attempted to broadcast a JWT or secret token using targetOrigin "*". Any embedded frame could read it.',
+        description: 'This page tried to broadcast an auth token to any embedded frame.',
         fields: [
           { label: 'Current site', value: location.hostname },
           { label: 'Matched snippet', value: maskSecretPreview(detail.preview) }
@@ -1028,7 +1028,7 @@
             variant: 'danger',
             confirm: {
               title: 'Confirm Wildcard Broadcast',
-              description: 'The token-bearing postMessage will be sent with targetOrigin "*".',
+              description: 'The token will be sent in an unrestricted cross-frame message.',
               confirmLabel: 'Confirm Allow'
             },
             onClick: () => sendMainDecision(detail.id, true)
@@ -1103,7 +1103,7 @@
 
     oauthBannerHost = mountTopWarningBanner({
       titleText: 'High-Privilege OAuth Access Requested',
-      summaryText: `Before clicking Allow, verify you trust this app to: ${capabilities.join(' • ')}.`,
+      summaryText: `Before clicking Allow, verify you trust this app to: ${capabilities.join('; ')}.`,
       leaveLabel: 'Cancel & Leave',
       onLeave: leaveCurrentPageSafely
     });
