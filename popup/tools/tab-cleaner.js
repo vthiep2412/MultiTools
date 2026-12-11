@@ -234,8 +234,11 @@ export async function createTabCleanerCard() {
       } catch {
         handled = false;
       }
-      if (!handled && lastSummary?.duplicateTabIds?.length > 0) {
-        await chrome.tabs.remove(lastSummary.duplicateTabIds).catch(() => {});
+      if (!handled) {
+        const fresh = await scanDirectly();
+        if (fresh.duplicateTabIds.length > 0) {
+          await chrome.tabs.remove(fresh.duplicateTabIds).catch(() => {});
+        }
       }
     } finally {
       busy = false;
@@ -259,10 +262,13 @@ export async function createTabCleanerCard() {
       } catch {
         handled = false;
       }
-      if (!handled && lastSummary?.idleTabIds?.length > 0) {
-        await Promise.allSettled(
-          lastSummary.idleTabIds.map((tabId) => chrome.tabs.discard(tabId))
-        );
+      if (!handled) {
+        const fresh = await scanDirectly();
+        if (fresh.idleTabIds.length > 0) {
+          await Promise.allSettled(
+            fresh.idleTabIds.map((tabId) => chrome.tabs.discard(tabId))
+          );
+        }
       }
     } finally {
       busy = false;

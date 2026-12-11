@@ -94,11 +94,11 @@ export async function createQrShareCard() {
   let pngTimer = null;
 
   const updateQr = () => {
-    const rawValue = urlInput.value.trim();
+    const rawValue = urlInput.value;
     qrFrame.replaceChildren();
     currentMatrix = null;
 
-    if (!rawValue) {
+    if (!rawValue.trim()) {
       const empty = document.createElement('div');
       empty.className = 'qr-share-empty';
       empty.textContent = 'Enter a URL';
@@ -134,8 +134,8 @@ export async function createQrShareCard() {
   });
 
   copyBtn.addEventListener('click', async () => {
-    const rawValue = urlInput.value.trim();
-    if (!rawValue) return;
+    const rawValue = urlInput.value;
+    if (!rawValue.trim()) return;
     try {
       await navigator.clipboard.writeText(rawValue);
       copyBtn.textContent = 'Copied';

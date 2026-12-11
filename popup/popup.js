@@ -1080,29 +1080,36 @@ async function renderPopupTools() {
   };
 
   const builtCleanups = [];
-  for (const toolId of visibleToolIds) {
-    const createCard = toolFactories[toolId];
-    if (!createCard) continue;
+  try {
+    for (const toolId of visibleToolIds) {
+      const createCard = toolFactories[toolId];
+      if (!createCard) continue;
 
-    const targetCol = popupColumns[toolId] === 2 ? col2El : col1El;
-    if (popupColumns[toolId] === 2) {
-      hasColumn2Tools = true;
-    }
+      const targetCol = popupColumns[toolId] === 2 ? col2El : col1El;
+      if (popupColumns[toolId] === 2) {
+        hasColumn2Tools = true;
+      }
 
-    const { card, cleanup } = await createCard();
-    if (generation !== renderGeneration) {
+      const { card, cleanup } = await createCard();
+      if (generation !== renderGeneration) {
+        if (typeof cleanup === 'function') {
+          cleanup();
+        }
+        for (const builtCleanup of builtCleanups) {
+          builtCleanup();
+        }
+        return;
+      }
       if (typeof cleanup === 'function') {
-        cleanup();
+        builtCleanups.push(cleanup);
       }
-      for (const builtCleanup of builtCleanups) {
-        builtCleanup();
-      }
-      return;
+      targetCol.appendChild(card);
     }
-    if (typeof cleanup === 'function') {
-      builtCleanups.push(cleanup);
+  } catch (err) {
+    for (const builtCleanup of builtCleanups) {
+      builtCleanup();
     }
-    targetCol.appendChild(card);
+    throw err;
   }
 
   activeToolCleanups.push(...builtCleanups);

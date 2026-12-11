@@ -20,6 +20,8 @@ describe('buildPngFilename', () => {
     expect(buildPngFilename('blob:https://example.com/1234-5678')).toBe('image.png');
     expect(buildPngFilename('data:image/webp;base64,AAAA')).toBe('image.png');
     expect(buildPngFilename('')).toBe('image.png');
+    expect(buildPngFilename('https://example.com/CON.webp')).toBe('_CON.png');
+    expect(buildPngFilename('https://example.com/nul.backup.webp')).toBe('_nul.backup.png');
   });
 });
 

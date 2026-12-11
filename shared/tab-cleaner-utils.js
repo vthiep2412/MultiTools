@@ -7,7 +7,7 @@ export const DEFAULT_IDLE_THRESHOLD_MS = 30 * 60 * 1000;
 export function normalizeTabUrlForDuplicates(rawUrl) {
   const value = String(rawUrl || '').trim();
   if (!value) return '';
-  return value.endsWith('#') ? value.slice(0, -1) : value;
+  return value.indexOf('#') === value.length - 1 ? value.slice(0, -1) : value;
 }
 
 export function isWebTabUrl(rawUrl) {
@@ -22,11 +22,12 @@ function getTabDomainLabel(rawUrl) {
   }
 }
 
-function getKeepScore(tab) {
+function getKeepScore(tab, capturedTabIds) {
   let score = 0;
   if (tab.active) score += 1000;
   if (tab.pinned) score += 500;
   if (tab.audible) score += 200;
+  if (capturedTabIds.has(tab.id)) score += 100;
   return score;
 }
 
@@ -47,6 +48,7 @@ export function analyzeWindowTabs(tabs = [], options = {}) {
   const groups = new Map();
 
   for (const tab of list) {
+    if (tab.pendingUrl && tab.url && tab.pendingUrl !== tab.url) continue;
     const key = normalizeTabUrlForDuplicates(tab.url || tab.pendingUrl || '');
     if (!key || !isWebTabUrl(key)) continue;
     if (!groups.has(key)) {
@@ -62,7 +64,7 @@ export function analyzeWindowTabs(tabs = [], options = {}) {
   for (const [urlKey, group] of groups.entries()) {
     if (group.length < 2) continue;
     const sorted = [...group].sort((a, b) => {
-      const scoreDiff = getKeepScore(b) - getKeepScore(a);
+      const scoreDiff = getKeepScore(b, capturedTabIds) - getKeepScore(a, capturedTabIds);
       if (scoreDiff !== 0) return scoreDiff;
       return (a.index ?? 0) - (b.index ?? 0);
     });

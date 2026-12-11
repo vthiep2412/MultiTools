@@ -45,7 +45,12 @@ export function buildPngFilename(srcUrl) {
     .trim()
     .slice(0, 120);
 
-  return `${sanitized || 'image'}.png`;
+  let baseName = sanitized || 'image';
+  if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(baseName)) {
+    baseName = `_${baseName}`;
+  }
+
+  return `${baseName}.png`;
 }
 
 /**

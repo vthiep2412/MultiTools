@@ -80,19 +80,16 @@
     active = enabled;
 
     if (enabled) {
-      for (const type of UNLOCKED_EVENTS) {
-        window.addEventListener(type, handleUnlockedEvent, LISTENER_OPTS);
-      }
       mountStyle();
     } else {
-      for (const type of UNLOCKED_EVENTS) {
-        window.removeEventListener(type, handleUnlockedEvent, LISTENER_OPTS);
-      }
       unmountStyle();
     }
   }
 
-  // Register synchronously at document_start so page scripts cannot attach earlier window blockers.
+  // Register synchronously once at document_start so listener order stays ahead of page scripts.
+  for (const type of UNLOCKED_EVENTS) {
+    window.addEventListener(type, handleUnlockedEvent, LISTENER_OPTS);
+  }
   setEnabled(true);
 
   if (typeof chrome !== 'undefined' && chrome.storage?.local) {

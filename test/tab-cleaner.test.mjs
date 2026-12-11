@@ -7,6 +7,23 @@ describe('tab-cleaner-utils', () => {
     expect(normalizeTabUrlForDuplicates('https://example.com/#/route')).toBe(
       'https://example.com/#/route'
     );
+    expect(normalizeTabUrlForDuplicates('https://example.com/#route#')).toBe(
+      'https://example.com/#route#'
+    );
+  });
+
+  test('analyzeWindowTabs skips pending navigations and prefers protected keepers', () => {
+    const now = 1_700_000_000_000;
+    const recentAccess = now - 5 * 60 * 1000;
+    const tabs = [
+      { id: 1, index: 0, url: 'https://example.com/a', title: 'A', lastAccessed: recentAccess },
+      { id: 2, index: 1, url: 'https://example.com/a', title: 'A', lastAccessed: recentAccess },
+      { id: 3, index: 2, url: 'https://example.com/b', pendingUrl: 'https://example.com/new', title: 'Nav', lastAccessed: recentAccess },
+      { id: 4, index: 3, url: 'https://example.com/b', title: 'B', lastAccessed: recentAccess }
+    ];
+
+    const res = analyzeWindowTabs(tabs, { now, capturedTabIds: [2] });
+    expect(res.duplicateTabIds).toEqual([1]);
   });
 
   test('analyzeWindowTabs protects active, pinned, audible, discarded, captured, and system tabs', () => {
