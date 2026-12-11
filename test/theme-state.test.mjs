@@ -90,4 +90,16 @@ describe('theme and primaryColor state', () => {
       'font-inspector': 2
     });
   });
+
+  test('new QOL general booleans default to false and coerce cleanly', () => {
+    const defaults = normalizeState({});
+    expect(defaults.qol.forceAllowCopy).toBe(false);
+    expect(defaults.qol.saveImageAsPng).toBe(false);
+
+    const enabled = normalizeState({
+      qol: { forceAllowCopy: 1, saveImageAsPng: 'yes' }
+    });
+    expect(enabled.qol.forceAllowCopy).toBe(true);
+    expect(enabled.qol.saveImageAsPng).toBe(true);
+  });
 });

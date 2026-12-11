@@ -61,6 +61,8 @@ const blockCtrlSSaveToggle = document.getElementById('blockCtrlSSaveToggle');
 const blockCtrlDFavoriteToggle = document.getElementById('blockCtrlDFavoriteToggle');
 const blockMouseSideNavToggle = document.getElementById('blockMouseSideNavToggle');
 const autoBypassBlockedToggle = document.getElementById('autoBypassBlockedToggle');
+const forceAllowCopyToggle = document.getElementById('forceAllowCopyToggle');
+const saveImageAsPngToggle = document.getElementById('saveImageAsPngToggle');
 const youtubeShortControlToggle = document.getElementById('youtubeShortControlToggle');
 const youtubeVideoControlToggle = document.getElementById('youtubeVideoControlToggle');
 const tabDebugFreezeNotice = document.getElementById('tabDebugFreezeNotice');
@@ -716,6 +718,8 @@ function renderQolSwitches() {
   blockCtrlDFavoriteToggle.checked = currentState.qol.blockCtrlDFavorite;
   blockMouseSideNavToggle.checked = currentState.qol.blockMouseSideNav;
   autoBypassBlockedToggle.checked = currentState.qol.autoBypassBlocked;
+  forceAllowCopyToggle.checked = currentState.qol.forceAllowCopy;
+  saveImageAsPngToggle.checked = currentState.qol.saveImageAsPng;
   youtubeShortControlToggle.checked = currentState.qol.youtubeShortControl;
   youtubeVideoControlToggle.checked = currentState.qol.youtubeVideoControl;
   unicodeWarningToggle.checked = currentState.protection.unicodeDomainWarning;
@@ -824,6 +828,14 @@ blockMouseSideNavToggle.addEventListener('change', () => {
 
 autoBypassBlockedToggle.addEventListener('change', () => {
   saveQolAndSync({ autoBypassBlocked: autoBypassBlockedToggle.checked });
+});
+
+forceAllowCopyToggle.addEventListener('change', () => {
+  saveQolAndSync({ forceAllowCopy: forceAllowCopyToggle.checked });
+});
+
+saveImageAsPngToggle.addEventListener('change', () => {
+  saveQolAndSync({ saveImageAsPng: saveImageAsPngToggle.checked });
 });
 
 for (const link of document.querySelectorAll('.inline-service-link')) {

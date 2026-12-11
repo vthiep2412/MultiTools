@@ -8,6 +8,7 @@ import {
 } from './shared/tools-registry.js';
 import { inspectUrlDomain } from './shared/punycode.js';
 import { analyzeWindowTabs } from './shared/tab-cleaner-utils.js';
+import { base64ToBytes, buildPngFilename, bytesToDataUrl } from './shared/image-export-utils.js';
 import {
   UPDATE_CHECK_ALARM,
   UPDATE_CHECK_INTERVAL_MS,
@@ -31,6 +32,7 @@ const MAIN_GUARDS_SCRIPT_ID = 'main-guards';
 const PROTECTION_GUARDS_SCRIPT_ID = 'protection-guards';
 const EXTRA_ANTI_TRACKING_SCRIPT_ID = 'extra-anti-tracking';
 const QOL_GUARDS_SCRIPT_ID = 'qol-guards';
+const FORCE_ALLOW_COPY_SCRIPT_ID = 'force-allow-copy';
 const YOUTUBE_CONTROLS_SCRIPT_ID = 'youtube-controls';
 const YOUTUBE_MATCHES = ['https://www.youtube.com/*'];
 const AUTO_BYPASS_SCRIPT_ID = 'auto-bypass';
@@ -41,6 +43,7 @@ const WEB_MATCHES = ['http://*/*', 'https://*/*'];
 const MENU_OPEN_SETTINGS = 'open-settings';
 const MENU_DEBUG_FREEZE_THIS = 'debug-freeze-this-tab';
 const MENU_FREEZE_THIS = 'freeze-this-tab';
+const MENU_SAVE_IMAGE_AS_PNG = 'save-image-as-png';
 const UPDATE_NOTIFICATION_ID = 'multitools-update-available';
 
 let offscreenCreating = null;
@@ -883,6 +886,14 @@ async function syncTabFreezeMenu(qol) {
     contexts: ['action']
   });
 
+  if (Boolean(qol?.saveImageAsPng)) {
+    await createContextMenu({
+      id: MENU_SAVE_IMAGE_AS_PNG,
+      title: 'Save Image as PNG',
+      contexts: ['image']
+    });
+  }
+
   if (!enableDebugFreeze && !enableUnload) {
     console.info('[Multitools] Action menu synced (Open Settings only).', openSettingsRes);
     return { ok: true, hasTabContext, error: openSettingsRes.error };
@@ -966,6 +977,128 @@ async function syncQolGuards(qol) {
   }
 }
 
+async function syncForceAllowCopy(qol) {
+  const definition = qol?.forceAllowCopy
+    ? {
+        matches: WEB_MATCHES,
+        js: ['content/force-allow-copy.js'],
+        runAt: 'document_start',
+        world: 'ISOLATED',
+        allFrames: true,
+        matchOriginAsFallback: true
+      }
+    : null;
+
+  await replaceDynamicContentScript(FORCE_ALLOW_COPY_SCRIPT_ID, definition);
+  if (definition) {
+    await injectScriptIntoMatchingTabs(WEB_MATCHES, definition.js, true);
+  }
+}
+
+async function fetchImageBlobDirect(srcUrl) {
+  const response = await fetch(srcUrl, { credentials: 'include' });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return await response.blob();
+}
+
+async function fetchImageBlobFromTab(srcUrl, tab, frameId) {
+  if (typeof tab?.id !== 'number') {
+    throw new Error('No source tab available for image fetch.');
+  }
+  const target =
+    typeof frameId === 'number'
+      ? { tabId: tab.id, frameIds: [frameId] }
+      : { tabId: tab.id };
+
+  const results = await chrome.scripting.executeScript({
+    target,
+    world: 'ISOLATED',
+    args: [srcUrl],
+    func: async (url) => {
+      const response = await fetch(url, { credentials: 'include' });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const blob = await response.blob();
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const chunkSize = 0x8000;
+      const chunks = [];
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+      }
+      return {
+        base64: btoa(chunks.join('')),
+        mimeType: blob.type || 'application/octet-stream'
+      };
+    }
+  });
+
+  const payload = results?.[0]?.result;
+  if (!payload || typeof payload.base64 !== 'string') {
+    throw new Error('Failed to read image bytes from page.');
+  }
+  const rawBytes = base64ToBytes(payload.base64);
+  return new Blob([rawBytes], { type: payload.mimeType || 'application/octet-stream' });
+}
+
+async function saveImageAsPngFromContextMenu(info, tab) {
+  const srcUrl = typeof info?.srcUrl === 'string' ? info.srcUrl.trim() : '';
+  if (!srcUrl) return;
+
+  try {
+    let sourceBlob;
+    if (srcUrl.startsWith('blob:')) {
+      sourceBlob = await fetchImageBlobFromTab(srcUrl, tab, info.frameId);
+    } else {
+      try {
+        sourceBlob = await fetchImageBlobDirect(srcUrl);
+      } catch {
+        sourceBlob = await fetchImageBlobFromTab(srcUrl, tab, info.frameId);
+      }
+    }
+
+    const bitmap = await createImageBitmap(sourceBlob);
+    let pngBlob;
+    try {
+      const width = Math.max(1, bitmap.width);
+      const height = Math.max(1, bitmap.height);
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('OffscreenCanvas 2D context is unavailable.');
+      }
+      ctx.drawImage(bitmap, 0, 0);
+      pngBlob = await canvas.convertToBlob({ type: 'image/png' });
+    } finally {
+      bitmap.close();
+    }
+
+    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+    const dataUrl = bytesToDataUrl(pngBytes, 'image/png');
+    const filename = buildPngFilename(srcUrl);
+
+    await chrome.downloads.download({
+      url: dataUrl,
+      filename,
+      saveAs: true
+    });
+  } catch (err) {
+    const message = err?.message || String(err);
+    if (/canceled/i.test(message)) {
+      return;
+    }
+    console.warn('[Multitools] Save image as PNG failed:', err);
+    await chrome.notifications.create(`multitools-img-export-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+      title: 'Multitools',
+      message: 'Could not convert this image to PNG.'
+    }).catch(() => {});
+  }
+}
+
 async function syncYouTubeControls(qol) {
   const flagFiles = [];
   if (qol?.youtubeShortControl) {
@@ -1018,6 +1151,7 @@ function enqueueQolSync() {
     let mobbinError = null;
     let tabMenuResult = { ok: true, error: null };
     let qolGuardsError = null;
+    let forceAllowCopyError = null;
     let youtubeControlsError = null;
     let autoBypassError = null;
 
@@ -1028,6 +1162,7 @@ function enqueueQolSync() {
       mobbinOutcome,
       menuOutcome,
       qolGuardsOutcome,
+      forceAllowCopyOutcome,
       youtubeOutcome,
       autoBypassOutcome
     ] = await Promise.allSettled([
@@ -1037,6 +1172,7 @@ function enqueueQolSync() {
       syncBlurUnlocker(MOBBIN_SCRIPT_ID, MOBBIN_MATCHES, state.qol.mobbinUnlocker),
       syncTabFreezeMenu(state.qol),
       syncQolGuards(state.qol),
+      syncForceAllowCopy(state.qol),
       syncYouTubeControls(state.qol),
       syncAutoBypass(state.qol)
     ]);
@@ -1077,6 +1213,12 @@ function enqueueQolSync() {
       console.error('[Multitools] QOL guards sync error:', qolGuardsOutcome.reason);
     }
 
+    if (forceAllowCopyOutcome.status === 'rejected') {
+      forceAllowCopyError =
+        forceAllowCopyOutcome.reason?.message || String(forceAllowCopyOutcome.reason);
+      console.error('[Multitools] Force allow copy sync error:', forceAllowCopyOutcome.reason);
+    }
+
     if (youtubeOutcome.status === 'rejected') {
       youtubeControlsError = youtubeOutcome.reason?.message || String(youtubeOutcome.reason);
       console.error('[Multitools] YouTube controls sync error:', youtubeOutcome.reason);
@@ -1094,6 +1236,7 @@ function enqueueQolSync() {
       mobbinError,
       tabMenuResult,
       qolGuardsError,
+      forceAllowCopyError,
       youtubeControlsError,
       autoBypassError
     };
@@ -2223,6 +2366,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     debugFreezeSingleTab(tab);
   } else if (info.menuItemId === MENU_FREEZE_THIS) {
     freezeSingleTab(tab);
+  } else if (info.menuItemId === MENU_SAVE_IMAGE_AS_PNG) {
+    saveImageAsPngFromContextMenu(info, tab);
   }
 });
 

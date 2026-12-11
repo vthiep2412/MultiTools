@@ -275,6 +275,8 @@ export const DEFAULT_STATE = {
     blockCtrlDFavorite: false,
     blockMouseSideNav: false,
     autoBypassBlocked: false,
+    forceAllowCopy: false,
+    saveImageAsPng: false,
     youtubeShortControl: false,
     youtubeVideoControl: false
   },
