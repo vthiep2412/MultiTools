@@ -1,0 +1,45 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  DEFAULT_STATE,
+  deriveAccentTokens,
+  normalizeHexColor,
+  normalizeState
+} from '../shared/tools-registry.js';
+
+describe('theme and primaryColor state', () => {
+  test('normalizeHexColor validates and normalizes 3- and 6-digit hex colors', () => {
+    expect(normalizeHexColor('#4F8CFF')).toBe('#4f8cff');
+    expect(normalizeHexColor('abc')).toBe('#aabbcc');
+    expect(normalizeHexColor(' #0f9 ')).toBe('#00ff99');
+    expect(normalizeHexColor('')).toBe('');
+    expect(normalizeHexColor('not-a-color')).toBe('');
+    expect(normalizeHexColor('#12345')).toBe('');
+    expect(normalizeHexColor(null)).toBe('');
+  });
+
+  test('normalizeState defaults primaryColor to empty string and preserves valid hex', () => {
+    expect(DEFAULT_STATE.primaryColor).toBe('');
+    expect(normalizeState({}).primaryColor).toBe('');
+    expect(normalizeState({ primaryColor: 'invalid' }).primaryColor).toBe('');
+    expect(normalizeState({ primaryColor: '#10B981' }).primaryColor).toBe('#10b981');
+    expect(normalizeState({ primaryColor: 'f59' }).primaryColor).toBe('#ff5599');
+  });
+
+  test('deriveAccentTokens computes theme-aware hover, rgb, soft, border, and contrast', () => {
+    expect(deriveAccentTokens('', 'dark')).toBeNull();
+
+    const indigo = deriveAccentTokens('#6366f1', 'dark');
+    expect(indigo.accent).toBe('#6366f1');
+    expect(indigo.rgb).toBe('99, 102, 241');
+    expect(indigo.contrast).toBe('#ffffff');
+    expect(indigo.soft).toBe('rgba(99, 102, 241, 0.16)');
+    expect(indigo.border).toBe('rgba(99, 102, 241, 0.36)');
+    expect(indigo.hover).not.toBe('#6366f1');
+
+    const brightYellow = deriveAccentTokens('#facc15', 'light');
+    expect(brightYellow.contrast).toBe('#111318');
+    expect(brightYellow.soft).toBe('rgba(250, 204, 21, 0.13)');
+    expect(brightYellow.border).toBe('rgba(250, 204, 21, 0.32)');
+    expect(brightYellow.hover).not.toBe('#facc15');
+  });
+});

@@ -11,7 +11,40 @@
 <body>
   <header class="popup-header">
     <div class="popup-brand">
-      <img class="popup-brand-icon" src="../icons/icon.svg" alt="" width="20" height="20">
+      <svg class="popup-brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="20" height="20" aria-hidden="true">
+        <defs>
+          <path id="pb-g2-squircle" d="M 160 0 L 352 0 C 396 0 441 0 476.5 35.5 C 512 71 512 116 512 160 L 512 352 C 512 396 512 441 476.5 476.5 C 441 512 396 512 352 512 L 160 512 C 116 512 71 512 35.5 476.5 C 0 441 0 396 0 352 L 0 160 C 0 116 0 71 35.5 35.5 C 71 0 116 0 160 0 Z"></path>
+          <g id="pb-tool-wrench" transform="rotate(-40 256 256)">
+            <path d="M 238 162 L 238 156 C 216 149 206 132 209 109 C 211 96 218 87 227 84 C 232 82 238 86 238 92 L 238 122 C 238 131 245 137 256 137 C 267 137 274 131 274 122 L 274 92 C 274 86 280 82 285 84 C 294 87 301 96 303 109 C 306 132 296 149 274 156 L 274 162 Z"></path>
+            <rect x="238" y="152" width="36" height="212"></rect>
+            <path fill-rule="evenodd" d="M 256 354 A 38 38 0 1 0 256 430 A 38 38 0 1 0 256 354 Z M 256 376 A 16 16 0 1 1 256 408 A 16 16 0 1 1 256 376 Z"></path>
+          </g>
+          <g id="pb-tool-crowbar" transform="rotate(40 256 256)">
+            <path d="M 206 412 L 226 424 C 242 408 272 388 272 360 L 272 154 C 272 132 278 122 287 122 C 296 122 302 134 305 156 L 315 140 L 328 154 C 323 112 307 86 283 86 C 256 86 240 112 240 156 L 240 356 C 240 378 227 395 206 412 Z"></path>
+          </g>
+          <g id="pb-tool-screwdriver">
+            <path d="M 243 82 H 269 C 271 82 273 84 273 86 L 275 106 L 266 126 V 252 H 246 V 126 L 237 106 L 239 86 C 239 84 241 82 243 82 Z"></path>
+            <rect x="234" y="250" width="44" height="16" rx="8"></rect>
+            <path fill-rule="evenodd" d="M 234 268 H 278 L 290 296 L 285 348 L 290 394 C 292 416 278 430 256 430 C 234 430 220 416 222 394 L 227 348 L 222 296 Z M 243 300 C 240.8 300 239 301.8 239 304 V 394 C 239 396.2 240.8 398 243 398 C 245.2 398 247 396.2 247 394 V 304 C 247 301.8 245.2 300 243 300 Z M 269 300 C 266.8 300 265 301.8 265 304 V 394 C 265 396.2 266.8 398 269 398 C 271.2 398 273 396.2 273 394 V 304 C 273 301.8 271.2 300 269 300 Z"></path>
+          </g>
+          <mask id="pb-mask-behind-screwdriver">
+            <rect x="0" y="0" width="512" height="512" fill="white"></rect>
+            <use href="#pb-tool-screwdriver" fill="black" stroke="black" stroke-width="22" stroke-linejoin="round"></use>
+          </mask>
+          <mask id="pb-mask-behind-crowbar">
+            <rect x="0" y="0" width="512" height="512" fill="white"></rect>
+            <use href="#pb-tool-crowbar" fill="black" stroke="black" stroke-width="18" stroke-linejoin="round"></use>
+          </mask>
+        </defs>
+        <use href="#pb-g2-squircle" fill="var(--accent)"></use>
+        <g fill="var(--accent-contrast)">
+          <g mask="url(#pb-mask-behind-screwdriver)">
+            <use href="#pb-tool-wrench" mask="url(#pb-mask-behind-crowbar)"></use>
+            <use href="#pb-tool-crowbar"></use>
+          </g>
+          <use href="#pb-tool-screwdriver"></use>
+        </g>
+      </svg>
       <span class="popup-brand-name">MultiTools</span>
     </div>
     <div class="popup-header-actions">

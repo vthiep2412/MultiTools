@@ -294,7 +294,8 @@ export const DEFAULT_STATE = {
   },
   showExperimental: false,
   devMode: false,
-  theme: 'dark'
+  theme: 'dark',
+  primaryColor: ''
 };
 
 export const SETTINGS_EXPORT_SCHEMA_VERSION = 1;
@@ -402,6 +403,7 @@ export function normalizeState(raw = {}) {
   const rawBing = isPlainObject(rawAutomation.bing) ? rawAutomation.bing : {};
   const rawProtection = isPlainObject(safeRaw.protection) ? safeRaw.protection : {};
   const theme = safeRaw.theme === 'light' || safeRaw.theme === 'system' ? safeRaw.theme : 'dark';
+  const primaryColor = normalizeHexColor(safeRaw.primaryColor);
 
   const clampInt = (val, min, max, fallback) => {
     const n = Number(val);
@@ -537,7 +539,8 @@ export function normalizeState(raw = {}) {
     protection,
     showExperimental: Boolean(safeRaw.showExperimental),
     devMode: Boolean(safeRaw.devMode),
-    theme
+    theme,
+    primaryColor
   };
 }
 
@@ -614,6 +617,99 @@ const THEME_META = {
   system: { icon: SYSTEM_ICON, label: 'System', nextLabel: 'Dark' }
 };
 
+export const DEFAULT_PRIMARY_COLORS = {
+  dark: '#4f8cff',
+  light: '#2d6df6'
+};
+
+export function normalizeHexColor(raw) {
+  if (typeof raw !== 'string') return '';
+  let text = raw.trim().toLowerCase();
+  if (!text) return '';
+  if (text.startsWith('#')) text = text.slice(1);
+  if (/^[0-9a-f]{3}$/.test(text)) {
+    text = text
+      .split('')
+      .map((ch) => ch + ch)
+      .join('');
+  }
+  if (!/^[0-9a-f]{6}$/.test(text)) return '';
+  return `#${text}`;
+}
+
+function parseHexRgb(hex) {
+  const normalized = normalizeHexColor(hex);
+  if (!normalized) return null;
+  return {
+    r: parseInt(normalized.slice(1, 3), 16),
+    g: parseInt(normalized.slice(3, 5), 16),
+    b: parseInt(normalized.slice(5, 7), 16)
+  };
+}
+
+function mixRgb(base, target, weight) {
+  const clampByte = (n) => Math.max(0, Math.min(255, Math.round(n)));
+  const r = clampByte(base.r + (target.r - base.r) * weight);
+  const g = clampByte(base.g + (target.g - base.g) * weight);
+  const b = clampByte(base.b + (target.b - base.b) * weight);
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function getRelativeLuminance({ r, g, b }) {
+  const toLinear = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+export function deriveAccentTokens(primaryColor, resolvedTheme = 'dark') {
+  const accent = normalizeHexColor(primaryColor);
+  if (!accent) return null;
+  const rgb = parseHexRgb(accent);
+  const luminance = getRelativeLuminance(rgb);
+  const isLightTheme = resolvedTheme === 'light';
+  const hover = isLightTheme
+    ? luminance < 0.08
+      ? mixRgb(rgb, { r: 255, g: 255, b: 255 }, 0.2)
+      : mixRgb(rgb, { r: 0, g: 0, b: 0 }, 0.16)
+    : luminance > 0.85
+      ? mixRgb(rgb, { r: 0, g: 0, b: 0 }, 0.14)
+      : mixRgb(rgb, { r: 255, g: 255, b: 255 }, 0.18);
+
+  return {
+    accent,
+    hover,
+    rgb: `${rgb.r}, ${rgb.g}, ${rgb.b}`,
+    soft: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isLightTheme ? '0.13' : '0.16'})`,
+    border: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isLightTheme ? '0.32' : '0.36'})`,
+    contrast: luminance > 0.36 ? '#111318' : '#ffffff'
+  };
+}
+
+export function applyPrimaryColor(primaryColor, resolvedTheme = 'dark') {
+  const normalized = normalizeHexColor(primaryColor);
+  if (typeof document === 'undefined') return normalized;
+  const rootStyle = document.documentElement.style;
+  const tokens = deriveAccentTokens(normalized, resolvedTheme);
+  if (!tokens) {
+    rootStyle.removeProperty('--accent');
+    rootStyle.removeProperty('--accent-hover');
+    rootStyle.removeProperty('--accent-soft');
+    rootStyle.removeProperty('--accent-border');
+    rootStyle.removeProperty('--accent-rgb');
+    rootStyle.removeProperty('--accent-contrast');
+    return '';
+  }
+  rootStyle.setProperty('--accent', tokens.accent);
+  rootStyle.setProperty('--accent-hover', tokens.hover);
+  rootStyle.setProperty('--accent-soft', tokens.soft);
+  rootStyle.setProperty('--accent-border', tokens.border);
+  rootStyle.setProperty('--accent-rgb', tokens.rgb);
+  rootStyle.setProperty('--accent-contrast', tokens.contrast);
+  return tokens.accent;
+}
+
 export function resolveTheme(theme) {
   if (theme === 'system') {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -621,9 +717,13 @@ export function resolveTheme(theme) {
   return theme === 'light' ? 'light' : 'dark';
 }
 
-export function applyTheme(theme) {
+export function applyTheme(theme, primaryColor) {
   const mode = THEME_MODES.includes(theme) ? theme : 'dark';
-  document.documentElement.dataset.theme = resolveTheme(mode);
+  const resolved = resolveTheme(mode);
+  document.documentElement.dataset.theme = resolved;
+  if (primaryColor !== undefined) {
+    applyPrimaryColor(primaryColor, resolved);
+  }
   return mode;
 }
 
@@ -637,18 +737,19 @@ export function setThemeToggleContent(button, theme, showLabel = false) {
 }
 
 /**
- * Initializes and syncs dark/light/system theme across popup and settings pages.
+ * Initializes and syncs dark/light/system theme and primary color across pages.
  */
 export async function initThemeController(toggleButton, onUpdate) {
   const state = await getState();
-  let currentTheme = applyTheme(state.theme);
-  if (onUpdate) onUpdate(currentTheme);
+  let currentTheme = applyTheme(state.theme, state.primaryColor);
+  let currentPrimaryColor = state.primaryColor || '';
+  if (onUpdate) onUpdate(currentTheme, currentPrimaryColor);
 
   const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
   mediaQuery.addEventListener('change', () => {
     if (currentTheme === 'system') {
-      applyTheme('system');
-      if (onUpdate) onUpdate('system');
+      applyTheme('system', currentPrimaryColor);
+      if (onUpdate) onUpdate('system', currentPrimaryColor);
     }
   });
 
@@ -656,16 +757,22 @@ export async function initThemeController(toggleButton, onUpdate) {
     toggleButton.addEventListener('click', async () => {
       const nextIndex = (THEME_MODES.indexOf(currentTheme) + 1) % THEME_MODES.length;
       const nextTheme = THEME_MODES[nextIndex];
-      currentTheme = applyTheme(nextTheme);
-      if (onUpdate) onUpdate(currentTheme);
+      currentTheme = applyTheme(nextTheme, currentPrimaryColor);
+      if (onUpdate) onUpdate(currentTheme, currentPrimaryColor);
       await saveState({ theme: nextTheme });
     });
   }
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes.theme) return;
-    currentTheme = applyTheme(changes.theme.newValue);
-    if (onUpdate) onUpdate(currentTheme);
+    if (areaName !== 'local' || (!changes.theme && !changes.primaryColor)) return;
+    if (changes.theme) {
+      currentTheme = changes.theme.newValue;
+    }
+    if (changes.primaryColor) {
+      currentPrimaryColor = normalizeHexColor(changes.primaryColor.newValue);
+    }
+    currentTheme = applyTheme(currentTheme, currentPrimaryColor);
+    if (onUpdate) onUpdate(currentTheme, currentPrimaryColor);
   });
 }
 

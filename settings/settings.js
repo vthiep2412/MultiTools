@@ -1,9 +1,11 @@
 import { initAboutEasterEgg } from './about-easter-egg.js';
 import {
   APP_META,
+  DEFAULT_PRIMARY_COLORS,
   FINGERPRINT_OPTION_META,
   FINGERPRINT_PRESETS,
   TOOL_BY_ID,
+  applyPrimaryColor,
   applyTheme,
   exportSettingsPayload,
   fetchManifestVersion,
@@ -12,10 +14,11 @@ import {
   importSettingsPayload,
   initThemeController,
   normalizeDomainEntry,
+  normalizeHexColor,
   parseAndValidateSettingsImport,
   resolveFingerprintOptions,
+  resolveTheme,
   saveState,
-  setThemeToggleContent,
   syncRangeFill
 } from '../shared/tools-registry.js';
 import {
@@ -32,10 +35,14 @@ const tabPanels = {
   unlocker: document.getElementById('tab-unlocker'),
   automation: document.getElementById('tab-automation'),
   protection: document.getElementById('tab-protection'),
+  appearance: document.getElementById('tab-appearance'),
   about: document.getElementById('tab-about')
 };
 
-const themeToggleBtn = document.getElementById('themeToggleBtn');
+const themePillButtons = Array.from(document.querySelectorAll('[data-theme-choice]'));
+const primaryColorPicker = document.getElementById('primaryColorPicker');
+const primaryColorHexInput = document.getElementById('primaryColorHexInput');
+const primaryColorSwatches = Array.from(document.querySelectorAll('#primaryColorSwatches .color-swatch'));
 const enabledListEl = document.getElementById('enabledList');
 const availableListEl = document.getElementById('availableList');
 const enabledCountEl = document.getElementById('enabledCount');
@@ -172,12 +179,12 @@ for (const btn of navButtons) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 }
 
-async function updateLists(nextEnabled, nextAvailable) {
+async function updateLists(nextEnabled, nextAvailable, movedToolId = null) {
   currentState = await saveState({
     enabledTools: nextEnabled,
     availableTools: nextAvailable
   });
-  renderArrangeLists();
+  renderArrangeLists(movedToolId);
 }
 
 function moveTool(toolId, targetZone, targetIndex = null) {
@@ -192,7 +199,7 @@ function moveTool(toolId, targetZone, targetIndex = null) {
       : dest.length;
   dest.splice(insertAt, 0, toolId);
 
-  updateLists(enabled, available);
+  updateLists(enabled, available, toolId);
 }
 
 function shiftTool(toolId, zone, delta) {
@@ -204,10 +211,46 @@ function shiftTool(toolId, zone, delta) {
 
   [list[index], list[nextIndex]] = [list[nextIndex], list[index]];
   if (zone === 'enabled') {
-    updateLists(list, currentState.availableTools);
+    updateLists(list, currentState.availableTools, toolId);
   } else {
-    updateLists(currentState.enabledTools, list);
+    updateLists(currentState.enabledTools, list, toolId);
   }
+}
+
+function createGripIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const cx of [5.5, 10.5]) {
+    for (const cy of [3.5, 8, 12.5]) {
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('cx', String(cx));
+      dot.setAttribute('cy', String(cy));
+      dot.setAttribute('r', '1.25');
+      svg.appendChild(dot);
+    }
+  }
+  return svg;
+}
+
+function createChevronIcon(direction) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.3');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', direction === 'up' ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6');
+  svg.appendChild(path);
+  return svg;
 }
 
 function createToolRow(toolId, zone, index, total) {
@@ -224,8 +267,8 @@ function createToolRow(toolId, zone, index, total) {
 
   const handle = document.createElement('span');
   handle.className = 'drag-handle';
-  handle.textContent = '⋮⋮';
   handle.setAttribute('aria-hidden', 'true');
+  handle.appendChild(createGripIcon());
 
   const meta = document.createElement('div');
   meta.className = 'tool-meta';
@@ -239,27 +282,44 @@ function createToolRow(toolId, zone, index, total) {
   desc.textContent = tool.description;
 
   meta.append(name, desc);
-  left.append(handle, meta);
+  if (zone === 'enabled') {
+    const orderBadge = document.createElement('span');
+    orderBadge.className = 'tool-order-badge';
+    orderBadge.textContent = String(index + 1);
+    orderBadge.title = `Popup slot ${index + 1}`;
+    left.append(handle, orderBadge, meta);
+  } else {
+    left.append(handle, meta);
+  }
 
   const actions = document.createElement('div');
   actions.className = 'tool-row-actions';
 
   if (zone === 'enabled') {
+    const stepper = document.createElement('div');
+    stepper.className = 'order-stepper';
+    stepper.setAttribute('role', 'group');
+    stepper.setAttribute('aria-label', `Reorder ${tool.name}`);
+
     const upBtn = document.createElement('button');
     upBtn.type = 'button';
-    upBtn.className = 'row-btn';
-    upBtn.textContent = '↑';
+    upBtn.className = 'order-step-btn';
     upBtn.title = 'Move up';
+    upBtn.setAttribute('aria-label', `Move ${tool.name} up`);
     upBtn.disabled = index === 0;
+    upBtn.appendChild(createChevronIcon('up'));
     upBtn.addEventListener('click', () => shiftTool(toolId, 'enabled', -1));
 
     const downBtn = document.createElement('button');
     downBtn.type = 'button';
-    downBtn.className = 'row-btn';
-    downBtn.textContent = '↓';
+    downBtn.className = 'order-step-btn';
     downBtn.title = 'Move down';
+    downBtn.setAttribute('aria-label', `Move ${tool.name} down`);
     downBtn.disabled = index === total - 1;
+    downBtn.appendChild(createChevronIcon('down'));
     downBtn.addEventListener('click', () => shiftTool(toolId, 'enabled', 1));
+
+    stepper.append(upBtn, downBtn);
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
@@ -267,7 +327,7 @@ function createToolRow(toolId, zone, index, total) {
     removeBtn.textContent = 'Remove';
     removeBtn.addEventListener('click', () => moveTool(toolId, 'available'));
 
-    actions.append(upBtn, downBtn, removeBtn);
+    actions.append(stepper, removeBtn);
   } else {
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
@@ -291,9 +351,31 @@ function createToolRow(toolId, zone, index, total) {
     row.classList.remove('dragging');
     enabledListEl.classList.remove('drag-over');
     availableListEl.classList.remove('drag-over');
+    clearDropIndicators(enabledListEl);
+    clearDropIndicators(availableListEl);
   });
 
   return row;
+}
+
+function clearDropIndicators(zoneEl) {
+  for (const row of zoneEl.querySelectorAll('.tool-row.drop-before, .tool-row.drop-after')) {
+    row.classList.remove('drop-before', 'drop-after');
+  }
+}
+
+function updateDropIndicator(zoneEl, clientY) {
+  clearDropIndicators(zoneEl);
+  const rows = Array.from(zoneEl.querySelectorAll('.tool-row:not(.dragging)'));
+  if (!rows.length) return;
+  for (let i = 0; i < rows.length; i += 1) {
+    const rect = rows[i].getBoundingClientRect();
+    if (clientY < rect.top + rect.height / 2) {
+      rows[i].classList.add('drop-before');
+      return;
+    }
+  }
+  rows[rows.length - 1].classList.add('drop-after');
 }
 
 function getDropIndex(zoneEl, clientY) {
@@ -313,17 +395,20 @@ function bindDropzone(zoneEl, zoneName) {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     zoneEl.classList.add('drag-over');
+    updateDropIndicator(zoneEl, event.clientY);
   });
 
   zoneEl.addEventListener('dragleave', (event) => {
     if (!zoneEl.contains(event.relatedTarget)) {
       zoneEl.classList.remove('drag-over');
+      clearDropIndicators(zoneEl);
     }
   });
 
   zoneEl.addEventListener('drop', (event) => {
     event.preventDefault();
     zoneEl.classList.remove('drag-over');
+    clearDropIndicators(zoneEl);
     const toolId = draggedToolId || event.dataTransfer.getData('text/plain');
     if (!toolId || !TOOL_BY_ID[toolId]) return;
 
@@ -355,8 +440,51 @@ function isToolVisibleInArrange(toolId) {
   return true;
 }
 
-function renderArrangeLists() {
+function captureRowPositions() {
+  const map = new Map();
+  for (const row of document.querySelectorAll('#enabledList .tool-row, #availableList .tool-row')) {
+    map.set(row.dataset.toolId, row.getBoundingClientRect().top);
+  }
+  return map;
+}
+
+function animateRowPositions(prevPositions, movedToolId) {
+  const rows = Array.from(document.querySelectorAll('#enabledList .tool-row, #availableList .tool-row'));
+  const toAnimate = [];
+  for (const row of rows) {
+    const prevTop = prevPositions.get(row.dataset.toolId);
+    if (typeof prevTop === 'number') {
+      const deltaY = prevTop - row.getBoundingClientRect().top;
+      if (Math.abs(deltaY) > 1) {
+        row.style.transition = 'none';
+        row.style.transform = `translateY(${deltaY}px)`;
+        toAnimate.push(row);
+      }
+    }
+    if (movedToolId && row.dataset.toolId === movedToolId) {
+      row.classList.add('just-moved');
+      row.addEventListener('animationend', () => row.classList.remove('just-moved'), { once: true });
+    }
+  }
+  if (!toAnimate.length) return;
+  requestAnimationFrame(() => {
+    for (const row of toAnimate) {
+      row.style.transition = 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)';
+      row.style.transform = '';
+      row.addEventListener(
+        'transitionend',
+        () => {
+          row.style.transition = '';
+        },
+        { once: true }
+      );
+    }
+  });
+}
+
+function renderArrangeLists(movedToolId = null) {
   if (!currentState) return;
+  const prevPositions = movedToolId ? captureRowPositions() : null;
   const visibleEnabled = currentState.enabledTools.filter(isToolVisibleInArrange);
   const visibleAvailable = currentState.availableTools.filter(isToolVisibleInArrange);
 
@@ -375,6 +503,9 @@ function renderArrangeLists() {
     'available',
     'All tools are currently enabled.'
   );
+  if (prevPositions) {
+    animateRowPositions(prevPositions, movedToolId);
+  }
 }
 
 function getBannerMeta(protection) {
@@ -910,8 +1041,155 @@ clearFormTargetsBtn.addEventListener('click', () => {
 bindDropzone(enabledListEl, 'enabled');
 bindDropzone(availableListEl, 'available');
 
-initThemeController(themeToggleBtn, (theme) => {
-  setThemeToggleContent(themeToggleBtn, theme, true);
+function initTabColumns() {
+  for (const panel of Object.values(tabPanels)) {
+    if (!panel || panel.querySelector('.panel-columns')) continue;
+
+    const children = Array.from(panel.children);
+    const bodyChildren = children.filter(
+      (el) => !el.classList.contains('panel-header') && !el.classList.contains('protection-global-notice')
+    );
+    if (bodyChildren.length === 0) continue;
+
+    const columnsWrap = document.createElement('div');
+    columnsWrap.className = 'panel-columns';
+
+    const col1 = document.createElement('div');
+    col1.className = 'panel-col';
+    col1.dataset.column = '1';
+
+    const col2 = document.createElement('div');
+    col2.className = 'panel-col';
+    col2.dataset.column = '2';
+
+    let col2UngroupedList = null;
+
+    for (const child of bodyChildren) {
+      if (child.dataset.col === '2') {
+        col2.appendChild(child);
+        continue;
+      }
+
+      if (child.classList.contains('qol-list')) {
+        const cards = Array.from(child.children);
+        const col2Cards = cards.filter((card) => card.dataset.col === '2');
+        if (col2Cards.length > 0) {
+          if (!col2UngroupedList) {
+            col2UngroupedList = document.createElement('div');
+            col2UngroupedList.className = 'qol-list';
+            col2.appendChild(col2UngroupedList);
+          }
+          for (const card of col2Cards) {
+            col2UngroupedList.appendChild(card);
+          }
+        }
+        if (child.children.length > 0) {
+          col1.appendChild(child);
+        } else {
+          child.remove();
+        }
+        continue;
+      }
+
+      col1.appendChild(child);
+    }
+
+    columnsWrap.append(col1, col2);
+    panel.appendChild(columnsWrap);
+  }
+}
+
+function renderAppearanceControls(theme = 'dark', primaryColor = '') {
+  const activeTheme = theme === 'light' || theme === 'system' ? theme : 'dark';
+  const resolved = resolveTheme(activeTheme);
+  const normalizedColor = normalizeHexColor(primaryColor);
+  const defaultColor = DEFAULT_PRIMARY_COLORS[resolved];
+  const displayHex = normalizedColor || defaultColor;
+
+  for (const btn of themePillButtons) {
+    const isActive = btn.dataset.themeChoice === activeTheme;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-checked', String(isActive));
+  }
+
+  if (primaryColorPicker && primaryColorPicker.value.toLowerCase() !== displayHex) {
+    primaryColorPicker.value = displayHex;
+  }
+  if (primaryColorHexInput) {
+    primaryColorHexInput.value = displayHex.toUpperCase();
+  }
+
+  for (const swatch of primaryColorSwatches) {
+    const swatchColor = normalizeHexColor(swatch.dataset.color || '');
+    swatch.style.backgroundColor = swatchColor || defaultColor;
+    const isSelected = swatchColor === normalizedColor;
+    swatch.classList.toggle('active', isSelected);
+    swatch.setAttribute('aria-pressed', String(isSelected));
+  }
+}
+
+async function savePrimaryColor(rawColor) {
+  const normalized = normalizeHexColor(rawColor);
+  const activeTheme = currentState?.theme || 'dark';
+  applyPrimaryColor(normalized, resolveTheme(activeTheme));
+  renderAppearanceControls(activeTheme, normalized);
+  currentState = await saveState({ primaryColor: normalized });
+}
+
+for (const btn of themePillButtons) {
+  btn.addEventListener('click', async () => {
+    const nextTheme = btn.dataset.themeChoice;
+    const activeColor = currentState?.primaryColor || '';
+    applyTheme(nextTheme, activeColor);
+    renderAppearanceControls(nextTheme, activeColor);
+    currentState = await saveState({ theme: nextTheme });
+  });
+}
+
+primaryColorPicker?.addEventListener('input', () => {
+  const activeTheme = currentState?.theme || 'dark';
+  const nextColor = normalizeHexColor(primaryColorPicker.value);
+  applyPrimaryColor(nextColor, resolveTheme(activeTheme));
+  renderAppearanceControls(activeTheme, nextColor);
+});
+
+primaryColorPicker?.addEventListener('change', () => {
+  savePrimaryColor(primaryColorPicker.value);
+});
+
+primaryColorHexInput?.addEventListener('input', () => {
+  const raw = primaryColorHexInput.value.trim();
+  if (!/^#?[0-9a-fA-F]{6}$/.test(raw)) return;
+  const activeTheme = currentState?.theme || 'dark';
+  const normalized = normalizeHexColor(raw);
+  applyPrimaryColor(normalized, resolveTheme(activeTheme));
+  if (primaryColorPicker) primaryColorPicker.value = normalized;
+  for (const swatch of primaryColorSwatches) {
+    const swatchColor = normalizeHexColor(swatch.dataset.color || '');
+    swatch.classList.toggle('active', swatchColor === normalized);
+  }
+});
+
+primaryColorHexInput?.addEventListener('change', () => {
+  const normalized = normalizeHexColor(primaryColorHexInput.value);
+  if (!normalized) {
+    renderAppearanceControls(currentState?.theme || 'dark', currentState?.primaryColor || '');
+    return;
+  }
+  savePrimaryColor(normalized);
+});
+
+for (const swatch of primaryColorSwatches) {
+  swatch.addEventListener('click', () => {
+    savePrimaryColor(swatch.dataset.color || '');
+  });
+}
+
+initThemeController(null, (theme, primaryColor) => {
+  if (currentState) {
+    currentState = { ...currentState, theme, primaryColor };
+  }
+  renderAppearanceControls(theme, primaryColor);
 });
 
 async function saveBingAutomation(patch) {
@@ -1730,8 +2008,8 @@ importSettingsInput.addEventListener('change', async () => {
     if (!confirmed) return;
 
     currentState = await importSettingsPayload(parsed);
-    const appliedTheme = applyTheme(currentState.theme);
-    setThemeToggleContent(themeToggleBtn, appliedTheme, true);
+    const appliedTheme = applyTheme(currentState.theme, currentState.primaryColor);
+    renderAppearanceControls(appliedTheme, currentState.primaryColor);
     renderArrangeLists();
     renderQolSwitches();
     renderAutomationSettings();
@@ -1752,6 +2030,7 @@ importSettingsInput.addEventListener('change', async () => {
 });
 
 async function init() {
+  initTabColumns();
   initAboutEasterEgg({ iconBtn: aboutIconBtn, aboutTab: tabPanels.about });
   renderAboutInfo();
   if (!resolvedManifestVersion) {
@@ -1767,6 +2046,8 @@ async function init() {
     switchTab(initialTab);
   }
   currentState = await getState();
+  applyTheme(currentState.theme, currentState.primaryColor);
+  renderAppearanceControls(currentState.theme, currentState.primaryColor);
   renderArrangeLists();
   renderQolSwitches();
   renderAutomationSettings();
