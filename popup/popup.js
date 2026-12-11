@@ -5,6 +5,9 @@ import {
   setThemeToggleContent,
   syncRangeFill
 } from '../shared/tools-registry.js';
+import { createQrShareCard } from './tools/qr-share.js';
+import { createColorFontInspectorCard } from './tools/color-font-inspector.js';
+import { createTabCleanerCard } from './tools/tab-cleaner.js';
 
 const themeToggleBtn = document.getElementById('themeToggleBtn');
 const openSettingsBtn = document.getElementById('openSettingsBtn');
@@ -16,8 +19,7 @@ const JUMP_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" st
 const SPEAKER_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>`;
 const MUTED_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
 
-let soundCleanup = null;
-let bingCleanup = null;
+let activeToolCleanups = [];
 
 function renderThemeButton(theme) {
   setThemeToggleContent(themeToggleBtn, theme, false);
@@ -1027,14 +1029,10 @@ async function createBingAutomateCard() {
 }
 
 async function renderPopupTools() {
-  if (soundCleanup) {
-    soundCleanup();
-    soundCleanup = null;
+  for (const cleanup of activeToolCleanups) {
+    cleanup();
   }
-  if (bingCleanup) {
-    bingCleanup();
-    bingCleanup = null;
-  }
+  activeToolCleanups = [];
 
   const state = await getState();
   const visibleToolIds = state.enabledTools.filter((id) => {
@@ -1065,21 +1063,28 @@ async function renderPopupTools() {
   const popupColumns = state.popupColumns || {};
   let hasColumn2Tools = false;
 
+  const toolFactories = {
+    'sound-control': createSoundControlCard,
+    'bing-automate': createBingAutomateCard,
+    'qr-share': createQrShareCard,
+    'color-font-inspector': createColorFontInspectorCard,
+    'tab-cleaner': createTabCleanerCard
+  };
+
   for (const toolId of visibleToolIds) {
+    const createCard = toolFactories[toolId];
+    if (!createCard) continue;
+
     const targetCol = popupColumns[toolId] === 2 ? col2El : col1El;
     if (popupColumns[toolId] === 2) {
       hasColumn2Tools = true;
     }
 
-    if (toolId === 'sound-control') {
-      const { card, cleanup } = await createSoundControlCard();
-      soundCleanup = cleanup;
-      targetCol.appendChild(card);
-    } else if (toolId === 'bing-automate') {
-      const { card, cleanup } = await createBingAutomateCard();
-      bingCleanup = cleanup;
-      targetCol.appendChild(card);
+    const { card, cleanup } = await createCard();
+    if (typeof cleanup === 'function') {
+      activeToolCleanups.push(cleanup);
     }
+    targetCol.appendChild(card);
   }
 
   toolsContainer.hidden = false;

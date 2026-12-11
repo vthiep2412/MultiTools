@@ -46,6 +46,24 @@ export const TOOLS = [
     hiddenInPopup: false
   },
   {
+    id: 'qr-share',
+    name: 'QR Share',
+    description: 'Generate a scannable QR code and copy or save PNG for any URL.',
+    hiddenInPopup: false
+  },
+  {
+    id: 'color-font-inspector',
+    name: 'Color & Font Inspector',
+    description: 'Pick page pixel colors and inspect element fonts, spacing, and contrast.',
+    hiddenInPopup: false
+  },
+  {
+    id: 'tab-cleaner',
+    name: 'Tab Cleaner',
+    description: 'Close duplicate tabs and unload idle tabs in the current window.',
+    hiddenInPopup: false
+  },
+  {
     id: 'dummy-tool',
     name: 'Dummy Tool',
     description: 'This tool will not be shown in the popup.',
@@ -307,6 +325,7 @@ export const SETTINGS_EXPORT_SCHEMA_VERSION = 1;
 export const NON_SETTINGS_STORAGE_KEYS = new Set([
   'bingAutomationRuntime',
   'bingAutomationMeta',
+  'toolInspectorState',
   'extensionVersion',
   'previousExtensionVersion',
   'updateCheckState',

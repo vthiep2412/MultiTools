@@ -3,6 +3,7 @@
  */
 
 import { TOOL_BY_ID, syncRangeFill } from './tools-registry.js';
+import { createQrSvgElement, encodeQrMatrix } from './qr-encoder.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -187,6 +188,171 @@ function createBingAutomatePreview(state) {
   return card;
 }
 
+function createQrSharePreview() {
+  const card = el('section', 'tool-card');
+
+  const header = el('div', 'tool-header');
+  const left = el('div', 'tool-header-left');
+  left.appendChild(el('span', 'tool-title', 'QR Share'));
+  const resetBtn = el('button', 'reset-all-btn', 'Tab URL');
+  resetBtn.type = 'button';
+  header.append(left, resetBtn);
+
+  const sampleUrl = 'https://github.com/vthiep2412/MultiTools';
+  const input = el('input', 'qr-share-url-input');
+  input.type = 'text';
+  input.value = sampleUrl;
+  input.readOnly = true;
+  input.tabIndex = -1;
+
+  const body = el('div', 'qr-share-body');
+  const qrFrame = el('div', 'qr-share-frame');
+  const matrix = encodeQrMatrix(sampleUrl, 'M');
+  qrFrame.appendChild(createQrSvgElement(matrix, 2));
+
+  const side = el('div', 'qr-share-side');
+  const meta = el('div', 'qr-share-meta', `v${matrix.version} · ${matrix.size}×${matrix.size}`);
+  const actions = el('div', 'qr-share-actions');
+  const copyBtn = el('button', 'quick-btn active', 'Copy URL');
+  copyBtn.type = 'button';
+  const saveBtn = el('button', 'quick-btn', 'Save PNG');
+  saveBtn.type = 'button';
+  actions.append(copyBtn, saveBtn);
+  side.append(meta, actions);
+  body.append(qrFrame, side);
+
+  card.append(header, input, body);
+  return card;
+}
+
+function createColorFontPreview() {
+  const card = el('section', 'tool-card');
+
+  const header = el('div', 'tool-header');
+  const left = el('div', 'tool-header-left');
+  left.appendChild(el('span', 'tool-title', 'Color & Font Inspector'));
+  const fmtBtn = el('button', 'reset-all-btn', 'HEX');
+  fmtBtn.type = 'button';
+  header.append(left, fmtBtn);
+
+  const stack = el('div', 'inspector-stack');
+
+  const colorPanel = el('div', 'inspector-panel');
+  const colorHead = el('div', 'inspector-panel-head');
+  colorHead.append(
+    el('span', 'inspector-panel-label', 'Color Picker'),
+    el('span', 'state-pill current', 'Pick')
+  );
+
+  const readoutRow = el('div', 'color-readout-row');
+  const swatch = el('div', 'color-swatch-box');
+  swatch.style.background = 'var(--accent)';
+  const codeBox = el('div', 'color-code-box');
+  const copyColorBtn = el('button', 'reset-all-btn', 'Copy');
+  copyColorBtn.type = 'button';
+  codeBox.append(el('span', 'color-code-text', '#4F8CFF'), copyColorBtn);
+  readoutRow.append(swatch, codeBox);
+
+  const histRow = el('div', 'swatch-history-row');
+  histRow.appendChild(el('span', 'automation-info-label', 'Recent'));
+  const dots = el('div', 'swatch-dots');
+  for (const hex of ['#4F8CFF', '#FB923C', '#34D399', '#A78BFA', '#EF5F5F']) {
+    const dot = el('button', `swatch-dot${hex === '#4F8CFF' ? ' active' : ''}`);
+    dot.type = 'button';
+    dot.style.background = hex;
+    dots.appendChild(dot);
+  }
+  histRow.appendChild(dots);
+  colorPanel.append(colorHead, readoutRow, histRow);
+
+  const fontPanel = el('div', 'inspector-panel');
+  const fontHead = el('div', 'inspector-panel-head');
+  const inspectBtn = el('button', 'state-pill current', 'Inspect Page');
+  inspectBtn.type = 'button';
+  fontHead.append(el('span', 'inspector-panel-label', 'Font & Spacing'), inspectBtn);
+
+  const grid = el('div', 'inspector-info-grid');
+  for (const [k, v] of [
+    ['Font', 'Segoe UI · 600'],
+    ['Size / Line', '14px / 1.45'],
+    ['Padding', '10px 12px'],
+    ['Contrast', '11.8:1 AAA']
+  ]) {
+    const tile = el('div', 'inspector-info-tile');
+    tile.append(
+      el('span', 'automation-info-label', k),
+      el('span', 'automation-info-value', v)
+    );
+    grid.appendChild(tile);
+  }
+
+  const actions = el('div', 'inspector-actions');
+  const useBtn = el('button', 'quick-btn', 'Use Text Color');
+  useBtn.type = 'button';
+  const copyCssBtn = el('button', 'quick-btn', 'Copy CSS');
+  copyCssBtn.type = 'button';
+  actions.append(useBtn, copyCssBtn);
+  fontPanel.append(fontHead, grid, actions);
+
+  stack.append(colorPanel, fontPanel);
+  card.append(header, stack);
+  return card;
+}
+
+function createTabCleanerPreview() {
+  const card = el('section', 'tool-card');
+
+  const header = el('div', 'tool-header');
+  const left = el('div', 'tool-header-left');
+  left.appendChild(el('span', 'tool-title', 'Tab Cleaner'));
+  const badge = el('span', 'state-pill', '18 open');
+  badge.style.background = 'var(--bg-elevated)';
+  badge.style.color = 'var(--text-muted)';
+  badge.style.border = '1px solid var(--border-subtle)';
+  left.appendChild(badge);
+  const scanBtn = el('button', 'reset-all-btn', 'Scan');
+  scanBtn.type = 'button';
+  header.append(left, scanBtn);
+
+  const infoGrid = el('div', 'automation-info-grid');
+  for (const [k, v] of [
+    ['Duplicates', '3 extra'],
+    ['Idle > 30m', '5 tabs']
+  ]) {
+    const item = el('div', 'automation-info-item');
+    item.append(
+      el('span', 'automation-info-label', k),
+      el('span', 'automation-info-value', v)
+    );
+    infoGrid.appendChild(item);
+  }
+
+  const listEl = el('div', 'tab-cleaner-list');
+  for (const [titleText, subText, pillClass, pillText] of [
+    ['vthiep2412/MultiTools', 'github.com · 3 open copies', 'altered', '+2 dup'],
+    ['Design Systems & Tokens', 'mobbin.com · idle 46m', 'current', '46m idle']
+  ]) {
+    const row = el('div', 'tab-cleaner-row');
+    const meta = el('div', 'tab-cleaner-meta');
+    meta.append(
+      el('div', 'tab-cleaner-title', titleText),
+      el('div', 'tab-cleaner-sub', subText)
+    );
+    row.append(meta, el('span', `state-pill ${pillClass}`, pillText));
+    listEl.appendChild(row);
+  }
+
+  const actions = el('div', 'automation-actions');
+  const dupBtn = el('button', 'quick-btn danger-tone automation-btn', 'Close Duplicates (3)');
+  dupBtn.type = 'button';
+  const freezeBtn = el('button', 'quick-btn active automation-btn', 'Freeze Idle (5)');
+  freezeBtn.type = 'button';
+  actions.append(dupBtn, freezeBtn);
+
+  card.append(header, infoGrid, listEl, actions);
+  return card;
+}
+
 function createGenericToolPreview(tool) {
   const card = el('section', 'tool-card');
 
@@ -223,6 +389,12 @@ export function createToolPreviewCard(toolId, state = null) {
     card = createSoundControlPreview();
   } else if (toolId === 'bing-automate') {
     card = createBingAutomatePreview(state);
+  } else if (toolId === 'qr-share') {
+    card = createQrSharePreview();
+  } else if (toolId === 'color-font-inspector') {
+    card = createColorFontPreview();
+  } else if (toolId === 'tab-cleaner') {
+    card = createTabCleanerPreview();
   } else {
     card = createGenericToolPreview(tool);
   }

@@ -7,6 +7,7 @@ import {
   saveState
 } from './shared/tools-registry.js';
 import { inspectUrlDomain } from './shared/punycode.js';
+import { analyzeWindowTabs } from './shared/tab-cleaner-utils.js';
 import {
   UPDATE_CHECK_ALARM,
   UPDATE_CHECK_INTERVAL_MS,
@@ -2654,6 +2655,95 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         const res = await runUpdateCheck({ force: Boolean(message.force) });
         sendResponse(res);
+        return;
+      }
+
+      if (message.type === 'SAVE_INSPECTED_ELEMENT') {
+        if (!sender?.tab || !message.element || typeof message.element !== 'object') {
+          sendResponse({ ok: false, error: 'Invalid inspected element.' });
+          return;
+        }
+        const raw = message.element;
+        const cleanStr = (val, fallback = '--') =>
+          String(val ?? fallback).trim().slice(0, 200) || fallback;
+        const stored = await chrome.storage.local.get('toolInspectorState');
+        const prev =
+          stored?.toolInspectorState && typeof stored.toolInspectorState === 'object'
+            ? stored.toolInspectorState
+            : {};
+        const nextState = {
+          ...prev,
+          lastElement: {
+            fontFamily: cleanStr(raw.fontFamily, 'sans-serif'),
+            fontWeight: cleanStr(raw.fontWeight, '400'),
+            fontSize: cleanStr(raw.fontSize, '16px'),
+            lineHeight: cleanStr(raw.lineHeight, 'normal'),
+            padding: cleanStr(raw.padding, '0px'),
+            textColorHex: /^#[0-9a-f]{6}$/i.test(String(raw.textColorHex || ''))
+              ? String(raw.textColorHex).toUpperCase()
+              : '#4F8CFF',
+            contrastLabel: cleanStr(raw.contrastLabel, '--'),
+            cssText: String(raw.cssText || '').trim().slice(0, 600)
+          }
+        };
+        await chrome.storage.local.set({ toolInspectorState: nextState });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (
+        message.type === 'GET_TAB_CLEANER_SUMMARY' ||
+        message.type === 'CLOSE_DUPLICATE_TABS' ||
+        message.type === 'FREEZE_IDLE_TABS'
+      ) {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const queryOpts =
+          typeof message.windowId === 'number'
+            ? { windowId: message.windowId }
+            : { currentWindow: true };
+        const [tabs, volumesMap] = await Promise.all([
+          chrome.tabs.query(queryOpts),
+          getTabVolumesMap()
+        ]);
+        const capturedIds = new Set(Object.keys(volumesMap).map(Number));
+        for (const id of debugFrozenTabs) {
+          capturedIds.add(id);
+        }
+        const summary = analyzeWindowTabs(tabs, { capturedTabIds: capturedIds });
+
+        if (message.type === 'CLOSE_DUPLICATE_TABS' && summary.duplicateTabIds.length > 0) {
+          await chrome.tabs.remove(summary.duplicateTabIds).catch(() => {});
+          const refreshed = await chrome.tabs.query(queryOpts);
+          sendResponse({
+            ok: true,
+            closedCount: summary.duplicateTabIds.length,
+            summary: analyzeWindowTabs(refreshed, { capturedTabIds: capturedIds })
+          });
+          return;
+        }
+
+        if (message.type === 'FREEZE_IDLE_TABS' && summary.idleTabIds.length > 0) {
+          const idleSet = new Set(summary.idleTabIds);
+          const idleTabs = tabs.filter((t) => idleSet.has(t.id));
+          await Promise.allSettled(
+            idleTabs.map(async (tab) => {
+              await markTabUnloaded(tab);
+              await chrome.tabs.discard(tab.id);
+            })
+          );
+          const refreshed = await chrome.tabs.query(queryOpts);
+          sendResponse({
+            ok: true,
+            frozenCount: idleTabs.length,
+            summary: analyzeWindowTabs(refreshed, { capturedTabIds: capturedIds })
+          });
+          return;
+        }
+
+        sendResponse({ ok: true, summary });
         return;
       }
 

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_STATE,
+  NON_SETTINGS_STORAGE_KEYS,
+  TOOL_BY_ID,
   deriveAccentTokens,
   normalizeHexColor,
   normalizeState
@@ -59,12 +61,20 @@ describe('theme and primaryColor state', () => {
 
     expect(
       normalizeState({
-        enabledTools: ['sound-control', 'bing-automate'],
+        enabledTools: ['sound-control', 'bing-automate', 'qr-share'],
         popupColumns: {
           'sound-control': 2,
-          'bing-automate': 1
+          'bing-automate': 1,
+          'qr-share': 2
         }
       }).popupColumns
-    ).toEqual({ 'sound-control': 2 });
+    ).toEqual({ 'sound-control': 2, 'qr-share': 2 });
+  });
+
+  test('new tools are registered and toolInspectorState is excluded from settings', () => {
+    expect(TOOL_BY_ID['qr-share']?.hiddenInPopup).toBe(false);
+    expect(TOOL_BY_ID['color-font-inspector']?.hiddenInPopup).toBe(false);
+    expect(TOOL_BY_ID['tab-cleaner']?.hiddenInPopup).toBe(false);
+    expect(NON_SETTINGS_STORAGE_KEYS.has('toolInspectorState')).toBe(true);
   });
 });
