@@ -6,7 +6,8 @@ import {
   syncRangeFill
 } from '../shared/tools-registry.js';
 import { createQrShareCard } from './tools/qr-share.js';
-import { createColorFontInspectorCard } from './tools/color-font-inspector.js';
+import { createColorPickerCard } from './tools/color-picker.js';
+import { createFontInspectorCard } from './tools/font-inspector.js';
 import { createTabCleanerCard } from './tools/tab-cleaner.js';
 
 const themeToggleBtn = document.getElementById('themeToggleBtn');
@@ -1067,7 +1068,8 @@ async function renderPopupTools() {
     'sound-control': createSoundControlCard,
     'bing-automate': createBingAutomateCard,
     'qr-share': createQrShareCard,
-    'color-font-inspector': createColorFontInspectorCard,
+    'color-picker': createColorPickerCard,
+    'font-inspector': createFontInspectorCard,
     'tab-cleaner': createTabCleanerCard
   };
 

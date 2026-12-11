@@ -225,24 +225,17 @@ function createQrSharePreview() {
   return card;
 }
 
-function createColorFontPreview() {
+function createColorPickerPreview() {
   const card = el('section', 'tool-card');
 
   const header = el('div', 'tool-header');
   const left = el('div', 'tool-header-left');
-  left.appendChild(el('span', 'tool-title', 'Color & Font Inspector'));
+  left.appendChild(el('span', 'tool-title', 'Color Picker'));
   const fmtBtn = el('button', 'reset-all-btn', 'HEX');
   fmtBtn.type = 'button';
   header.append(left, fmtBtn);
 
-  const stack = el('div', 'inspector-stack');
-
-  const colorPanel = el('div', 'inspector-panel');
-  const colorHead = el('div', 'inspector-panel-head');
-  colorHead.append(
-    el('span', 'inspector-panel-label', 'Color Picker'),
-    el('span', 'state-pill current', 'Pick')
-  );
+  const body = el('div', 'color-picker-body');
 
   const readoutRow = el('div', 'color-readout-row');
   const swatch = el('div', 'color-swatch-box');
@@ -263,15 +256,26 @@ function createColorFontPreview() {
     dots.appendChild(dot);
   }
   histRow.appendChild(dots);
-  colorPanel.append(colorHead, readoutRow, histRow);
 
-  const fontPanel = el('div', 'inspector-panel');
-  const fontHead = el('div', 'inspector-panel-head');
+  const pickBtn = el('button', 'quick-btn active color-pick-btn', 'Pick Pixel');
+  pickBtn.type = 'button';
+
+  body.append(readoutRow, histRow, pickBtn);
+  card.append(header, body);
+  return card;
+}
+
+function createFontInspectorPreview() {
+  const card = el('section', 'tool-card');
+
+  const header = el('div', 'tool-header');
+  const left = el('div', 'tool-header-left');
+  left.appendChild(el('span', 'tool-title', 'Font Inspector'));
   const inspectBtn = el('button', 'state-pill current', 'Inspect Page');
   inspectBtn.type = 'button';
-  fontHead.append(el('span', 'inspector-panel-label', 'Font & Spacing'), inspectBtn);
+  header.append(left, inspectBtn);
 
-  const grid = el('div', 'inspector-info-grid');
+  const grid = el('div', 'inspector-info-grid font-inspector-grid');
   for (const [k, v] of [
     ['Font', 'Segoe UI · 600'],
     ['Size / Line', '14px / 1.45'],
@@ -287,15 +291,13 @@ function createColorFontPreview() {
   }
 
   const actions = el('div', 'inspector-actions');
-  const useBtn = el('button', 'quick-btn', 'Use Text Color');
-  useBtn.type = 'button';
+  const copyColorBtn = el('button', 'quick-btn', 'Copy #F1F4F9');
+  copyColorBtn.type = 'button';
   const copyCssBtn = el('button', 'quick-btn', 'Copy CSS');
   copyCssBtn.type = 'button';
-  actions.append(useBtn, copyCssBtn);
-  fontPanel.append(fontHead, grid, actions);
+  actions.append(copyColorBtn, copyCssBtn);
 
-  stack.append(colorPanel, fontPanel);
-  card.append(header, stack);
+  card.append(header, grid, actions);
   return card;
 }
 
@@ -391,8 +393,10 @@ export function createToolPreviewCard(toolId, state = null) {
     card = createBingAutomatePreview(state);
   } else if (toolId === 'qr-share') {
     card = createQrSharePreview();
-  } else if (toolId === 'color-font-inspector') {
-    card = createColorFontPreview();
+  } else if (toolId === 'color-picker') {
+    card = createColorPickerPreview();
+  } else if (toolId === 'font-inspector') {
+    card = createFontInspectorPreview();
   } else if (toolId === 'tab-cleaner') {
     card = createTabCleanerPreview();
   } else {

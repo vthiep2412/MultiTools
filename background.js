@@ -2053,7 +2053,12 @@ async function runBingPageTest(page) {
 
 function isTrustedExtensionPage(sender) {
   if (!sender || sender.id !== chrome.runtime.id) return false;
-  return typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
+  const baseUrl = chrome.runtime.getURL('');
+  if (typeof sender.url === 'string' && sender.url.startsWith(baseUrl)) {
+    return true;
+  }
+  const baseOrigin = new URL(baseUrl).origin;
+  return !sender.tab && sender.origin === baseOrigin;
 }
 
 async function ensureUpdateCheckAlarm() {

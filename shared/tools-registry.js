@@ -52,9 +52,15 @@ export const TOOLS = [
     hiddenInPopup: false
   },
   {
-    id: 'color-font-inspector',
-    name: 'Color & Font Inspector',
-    description: 'Pick page pixel colors and inspect element fonts, spacing, and contrast.',
+    id: 'color-picker',
+    name: 'Color Picker',
+    description: 'Pick pixel colors from any page and copy formatted swatches.',
+    hiddenInPopup: false
+  },
+  {
+    id: 'font-inspector',
+    name: 'Font Inspector',
+    description: 'Inspect typography, spacing, and contrast on any page element.',
     hiddenInPopup: false
   },
   {
@@ -390,10 +396,21 @@ export function normalizeState(raw = {}) {
 
   const validIds = new Set(TOOLS.map((t) => t.id));
   const seen = new Set();
+  const expandLegacyToolIds = (list) => {
+    const out = [];
+    for (const id of list) {
+      if (id === 'color-font-inspector') {
+        out.push('color-picker', 'font-inspector');
+      } else {
+        out.push(id);
+      }
+    }
+    return out;
+  };
 
   const enabledTools = [];
   if (Array.isArray(safeRaw.enabledTools)) {
-    for (const id of safeRaw.enabledTools) {
+    for (const id of expandLegacyToolIds(safeRaw.enabledTools)) {
       if (validIds.has(id) && !seen.has(id)) {
         seen.add(id);
         enabledTools.push(id);
@@ -403,7 +420,7 @@ export function normalizeState(raw = {}) {
 
   const availableTools = [];
   if (Array.isArray(safeRaw.availableTools)) {
-    for (const id of safeRaw.availableTools) {
+    for (const id of expandLegacyToolIds(safeRaw.availableTools)) {
       if (validIds.has(id) && !seen.has(id)) {
         seen.add(id);
         availableTools.push(id);
@@ -422,6 +439,14 @@ export function normalizeState(raw = {}) {
   const popupColumns = {};
   if (isPlainObject(safeRaw.popupColumns)) {
     for (const [id, col] of Object.entries(safeRaw.popupColumns)) {
+      if (id === 'color-font-inspector' && col === 2) {
+        for (const splitId of ['color-picker', 'font-inspector']) {
+          if (enabledSet.has(splitId) && safeRaw.popupColumns[splitId] === undefined) {
+            popupColumns[splitId] = 2;
+          }
+        }
+        continue;
+      }
       if (enabledSet.has(id) && col === 2) {
         popupColumns[id] = 2;
       }

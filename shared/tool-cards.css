@@ -819,6 +819,28 @@ button.state-pill:hover {
   gap: 6px;
 }
 
+.color-picker-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.color-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+}
+
+.font-inspector-grid {
+  margin-bottom: 8px;
+}
+
+.font-inspector-grid .inspector-info-tile {
+  background: var(--bg-elevated);
+}
+
 /* Tab Cleaner */
 .tab-cleaner-list {
   border-radius: 8px;

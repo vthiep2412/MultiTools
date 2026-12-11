@@ -71,10 +71,23 @@ describe('theme and primaryColor state', () => {
     ).toEqual({ 'sound-control': 2, 'qr-share': 2 });
   });
 
-  test('new tools are registered and toolInspectorState is excluded from settings', () => {
+  test('new split tools are registered and legacy color-font-inspector state migrates cleanly', () => {
     expect(TOOL_BY_ID['qr-share']?.hiddenInPopup).toBe(false);
-    expect(TOOL_BY_ID['color-font-inspector']?.hiddenInPopup).toBe(false);
+    expect(TOOL_BY_ID['color-picker']?.hiddenInPopup).toBe(false);
+    expect(TOOL_BY_ID['font-inspector']?.hiddenInPopup).toBe(false);
     expect(TOOL_BY_ID['tab-cleaner']?.hiddenInPopup).toBe(false);
+    expect(TOOL_BY_ID['color-font-inspector']).toBeUndefined();
     expect(NON_SETTINGS_STORAGE_KEYS.has('toolInspectorState')).toBe(true);
+
+    const migrated = normalizeState({
+      enabledTools: ['sound-control', 'color-font-inspector'],
+      availableTools: ['bing-automate'],
+      popupColumns: { 'color-font-inspector': 2 }
+    });
+    expect(migrated.enabledTools).toEqual(['sound-control', 'color-picker', 'font-inspector']);
+    expect(migrated.popupColumns).toEqual({
+      'color-picker': 2,
+      'font-inspector': 2
+    });
   });
 });

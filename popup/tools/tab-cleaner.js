@@ -1,3 +1,5 @@
+import { analyzeWindowTabs } from '../../shared/tab-cleaner-utils.js';
+
 /**
  * Builds the interactive Tab Cleaner popup tool card.
  */
@@ -74,9 +76,49 @@ export async function createTabCleanerCard() {
   }
 
   let busy = false;
+  let scanning = false;
+  let lastSummary = null;
   let refreshTimer = null;
 
+  const scanDirectly = async () => {
+    const queryOpts =
+      typeof currentWindowId === 'number'
+        ? { windowId: currentWindowId }
+        : { currentWindow: true };
+    const [tabs, sessionData] = await Promise.all([
+      chrome.tabs.query(queryOpts),
+      chrome.storage?.session?.get
+        ? chrome.storage.session.get('tabVolumes').catch(() => ({}))
+        : Promise.resolve({})
+    ]);
+    const capturedIds = new Set(Object.keys(sessionData?.tabVolumes || {}).map(Number));
+    return analyzeWindowTabs(tabs, { capturedTabIds: capturedIds });
+  };
+
+  const renderScanError = (message) => {
+    totalBadge.textContent = 'Error';
+    dupStat.value.textContent = '--';
+    idleStat.value.textContent = '--';
+    closeDupBtn.disabled = true;
+    freezeIdleBtn.disabled = true;
+    listEl.replaceChildren();
+    const row = document.createElement('div');
+    row.className = 'tab-cleaner-row';
+    const meta = document.createElement('div');
+    meta.className = 'tab-cleaner-meta';
+    const rowTitle = document.createElement('div');
+    rowTitle.className = 'tab-cleaner-title';
+    rowTitle.textContent = 'Scan failed';
+    const rowSub = document.createElement('div');
+    rowSub.className = 'tab-cleaner-sub';
+    rowSub.textContent = message || 'Reload extension and try again.';
+    meta.append(rowTitle, rowSub);
+    row.appendChild(meta);
+    listEl.appendChild(row);
+  };
+
   const renderSummary = (summary) => {
+    lastSummary = summary;
     const total = Number(summary?.totalTabs || 0);
     const dupCount = Number(summary?.duplicateTabIds?.length || 0);
     const idleCount = Number(summary?.idleTabIds?.length || 0);
@@ -133,16 +175,31 @@ export async function createTabCleanerCard() {
   };
 
   const refreshSummary = async () => {
+    if (scanning) return;
+    scanning = true;
+    scanBtn.disabled = true;
     try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'GET_TAB_CLEANER_SUMMARY',
-        windowId: currentWindowId
-      });
-      if (response?.ok) {
-        renderSummary(response.summary);
+      let summary = null;
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: 'GET_TAB_CLEANER_SUMMARY',
+          windowId: currentWindowId
+        });
+        if (response?.ok && response.summary) {
+          summary = response.summary;
+        }
+      } catch {
+        // Fallback to direct popup tab query below.
       }
-    } catch {
-      // Ignore transient popup teardown errors.
+      if (!summary) {
+        summary = await scanDirectly();
+      }
+      renderSummary(summary);
+    } catch (err) {
+      renderScanError(err?.message);
+    } finally {
+      scanning = false;
+      scanBtn.disabled = false;
     }
   };
 
@@ -159,10 +216,19 @@ export async function createTabCleanerCard() {
     closeDupBtn.disabled = true;
     freezeIdleBtn.disabled = true;
     try {
-      await chrome.runtime.sendMessage({
-        type: 'CLOSE_DUPLICATE_TABS',
-        windowId: currentWindowId
-      });
+      let handled = false;
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: 'CLOSE_DUPLICATE_TABS',
+          windowId: currentWindowId
+        });
+        handled = Boolean(res?.ok);
+      } catch {
+        handled = false;
+      }
+      if (!handled && lastSummary?.duplicateTabIds?.length > 0) {
+        await chrome.tabs.remove(lastSummary.duplicateTabIds).catch(() => {});
+      }
     } finally {
       busy = false;
       await refreshSummary();
@@ -175,10 +241,21 @@ export async function createTabCleanerCard() {
     closeDupBtn.disabled = true;
     freezeIdleBtn.disabled = true;
     try {
-      await chrome.runtime.sendMessage({
-        type: 'FREEZE_IDLE_TABS',
-        windowId: currentWindowId
-      });
+      let handled = false;
+      try {
+        const res = await chrome.runtime.sendMessage({
+          type: 'FREEZE_IDLE_TABS',
+          windowId: currentWindowId
+        });
+        handled = Boolean(res?.ok);
+      } catch {
+        handled = false;
+      }
+      if (!handled && lastSummary?.idleTabIds?.length > 0) {
+        await Promise.allSettled(
+          lastSummary.idleTabIds.map((tabId) => chrome.tabs.discard(tabId))
+        );
+      }
     } finally {
       busy = false;
       await refreshSummary();
