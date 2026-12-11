@@ -239,6 +239,7 @@ function normalizeFormTargets(list) {
 export const DEFAULT_STATE = {
   enabledTools: [],
   availableTools: TOOLS.map((tool) => tool.id),
+  popupColumns: {},
   qol: {
     spotifyUnlocker: false,
     chessigmaUnlocker: false,
@@ -398,6 +399,16 @@ export function normalizeState(raw = {}) {
     }
   }
 
+  const enabledSet = new Set(enabledTools);
+  const popupColumns = {};
+  if (isPlainObject(safeRaw.popupColumns)) {
+    for (const [id, col] of Object.entries(safeRaw.popupColumns)) {
+      if (enabledSet.has(id) && col === 2) {
+        popupColumns[id] = 2;
+      }
+    }
+  }
+
   const rawQol = isPlainObject(safeRaw.qol) ? safeRaw.qol : {};
   const rawAutomation = isPlainObject(safeRaw.automation) ? safeRaw.automation : {};
   const rawBing = isPlainObject(rawAutomation.bing) ? rawAutomation.bing : {};
@@ -534,6 +545,7 @@ export function normalizeState(raw = {}) {
     ...baseState,
     enabledTools,
     availableTools,
+    popupColumns,
     qol,
     automation,
     protection,
@@ -551,7 +563,11 @@ export async function getState() {
 
 export async function saveState(partial) {
   const current = await getState();
-  const merged = normalizeState(deepMergePlainObjects(current, partial));
+  const nextRaw = deepMergePlainObjects(current, partial);
+  if (isPlainObject(partial?.popupColumns)) {
+    nextRaw.popupColumns = cloneJsonSafe(partial.popupColumns);
+  }
+  const merged = normalizeState(nextRaw);
   await chrome.storage.local.set(merged);
   return merged;
 }

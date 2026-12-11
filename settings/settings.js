@@ -21,6 +21,7 @@ import {
   saveState,
   syncRangeFill
 } from '../shared/tools-registry.js';
+import { createToolPreviewCard } from '../shared/tool-previews.js';
 import {
   RELEASE_ASSET_FILENAME,
   RELEASE_ZIP_FILENAME,
@@ -43,9 +44,11 @@ const themePillButtons = Array.from(document.querySelectorAll('[data-theme-choic
 const primaryColorPicker = document.getElementById('primaryColorPicker');
 const primaryColorHexInput = document.getElementById('primaryColorHexInput');
 const primaryColorSwatches = Array.from(document.querySelectorAll('#primaryColorSwatches .color-swatch'));
-const enabledListEl = document.getElementById('enabledList');
+const enabledCol1El = document.getElementById('enabledCol1List');
+const enabledCol2El = document.getElementById('enabledCol2List');
 const availableListEl = document.getElementById('availableList');
 const enabledCountEl = document.getElementById('enabledCount');
+const popupModeBadgeEl = document.getElementById('popupModeBadge');
 const availableCountEl = document.getElementById('availableCount');
 
 const spotifyToggle = document.getElementById('spotifyUnlockerToggle');
@@ -179,42 +182,81 @@ for (const btn of navButtons) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 }
 
-async function updateLists(nextEnabled, nextAvailable, movedToolId = null) {
+async function updateArrangeState({ enabledTools, availableTools, popupColumns }, movedToolId = null) {
   currentState = await saveState({
-    enabledTools: nextEnabled,
-    availableTools: nextAvailable
+    enabledTools,
+    availableTools,
+    popupColumns
   });
   renderArrangeLists(movedToolId);
 }
 
-function moveTool(toolId, targetZone, targetIndex = null) {
-  if (!currentState) return;
-  const enabled = currentState.enabledTools.filter((id) => id !== toolId);
-  const available = currentState.availableTools.filter((id) => id !== toolId);
-
-  const dest = targetZone === 'enabled' ? enabled : available;
-  const insertAt =
-    typeof targetIndex === 'number' && targetIndex >= 0 && targetIndex <= dest.length
-      ? targetIndex
-      : dest.length;
-  dest.splice(insertAt, 0, toolId);
-
-  updateLists(enabled, available, toolId);
+function getToolPopupColumn(toolId, state = currentState) {
+  return state?.popupColumns?.[toolId] === 2 ? 2 : 1;
 }
 
-function shiftTool(toolId, zone, delta) {
-  if (!currentState) return;
-  const list = zone === 'enabled' ? [...currentState.enabledTools] : [...currentState.availableTools];
-  const index = list.indexOf(toolId);
-  const nextIndex = index + delta;
-  if (index === -1 || nextIndex < 0 || nextIndex >= list.length) return;
+function moveToolToSlot(toolId, targetZone, targetColumn = 1, targetIndex = null) {
+  if (!currentState || !TOOL_BY_ID[toolId]) return;
 
-  [list[index], list[nextIndex]] = [list[nextIndex], list[index]];
-  if (zone === 'enabled') {
-    updateLists(list, currentState.availableTools, toolId);
-  } else {
-    updateLists(currentState.enabledTools, list, toolId);
+  const nextCols = { ...(currentState.popupColumns || {}) };
+  const remainingEnabled = currentState.enabledTools.filter((id) => id !== toolId);
+  const nextAvailable = currentState.availableTools.filter((id) => id !== toolId);
+
+  if (targetZone === 'available') {
+    delete nextCols[toolId];
+    const visibleAvail = nextAvailable.filter(isToolVisibleInArrange);
+    const hiddenAvail = nextAvailable.filter((id) => !isToolVisibleInArrange(id));
+    const insertAt =
+      typeof targetIndex === 'number' && targetIndex >= 0 && targetIndex <= visibleAvail.length
+        ? targetIndex
+        : visibleAvail.length;
+    visibleAvail.splice(insertAt, 0, toolId);
+    updateArrangeState(
+      {
+        enabledTools: remainingEnabled,
+        availableTools: [...visibleAvail, ...hiddenAvail],
+        popupColumns: nextCols
+      },
+      toolId
+    );
+    return;
   }
+
+  const col = targetColumn === 2 ? 2 : 1;
+  if (col === 2) {
+    nextCols[toolId] = 2;
+  } else {
+    delete nextCols[toolId];
+  }
+
+  const visibleCol1 = [];
+  const visibleCol2 = [];
+  const hiddenEnabled = [];
+  for (const id of remainingEnabled) {
+    if (!isToolVisibleInArrange(id)) {
+      hiddenEnabled.push(id);
+    } else if (nextCols[id] === 2) {
+      visibleCol2.push(id);
+    } else {
+      visibleCol1.push(id);
+    }
+  }
+
+  const destColList = col === 2 ? visibleCol2 : visibleCol1;
+  const insertAt =
+    typeof targetIndex === 'number' && targetIndex >= 0 && targetIndex <= destColList.length
+      ? targetIndex
+      : destColList.length;
+  destColList.splice(insertAt, 0, toolId);
+
+  updateArrangeState(
+    {
+      enabledTools: [...visibleCol1, ...visibleCol2, ...hiddenEnabled],
+      availableTools: nextAvailable,
+      popupColumns: nextCols
+    },
+    toolId
+  );
 }
 
 function createGripIcon() {
@@ -236,129 +278,82 @@ function createGripIcon() {
   return svg;
 }
 
-function createChevronIcon(direction) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.3');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', direction === 'up' ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6');
-  svg.appendChild(path);
-  return svg;
-}
-
-function createToolRow(toolId, zone, index, total) {
+function createToolSimItem(toolId, zone, column = 1) {
   const tool = TOOL_BY_ID[toolId];
   if (!tool) return null;
-  const row = document.createElement('div');
-  row.className = 'tool-row';
-  row.draggable = true;
-  row.dataset.toolId = toolId;
-  row.dataset.zone = zone;
 
-  const left = document.createElement('div');
-  left.className = 'tool-row-left';
+  const item = document.createElement('div');
+  item.className = 'tool-sim-item';
+  item.draggable = true;
+  item.dataset.toolId = toolId;
+  item.dataset.zone = zone;
+  item.dataset.column = String(column);
+
+  const bar = document.createElement('div');
+  bar.className = 'tool-sim-bar';
+
+  const barLeft = document.createElement('div');
+  barLeft.className = 'tool-sim-bar-left';
 
   const handle = document.createElement('span');
   handle.className = 'drag-handle';
   handle.setAttribute('aria-hidden', 'true');
   handle.appendChild(createGripIcon());
+  barLeft.appendChild(handle);
 
-  const meta = document.createElement('div');
-  meta.className = 'tool-meta';
-
-  const name = document.createElement('div');
-  name.className = 'tool-name';
-  name.textContent = tool.name;
-
-  const desc = document.createElement('div');
-  desc.className = 'tool-desc';
-  desc.textContent = tool.description;
-
-  meta.append(name, desc);
-  left.append(handle, meta);
-
-  const actions = document.createElement('div');
-  actions.className = 'tool-row-actions';
-
-  if (zone === 'enabled') {
-    const stepper = document.createElement('div');
-    stepper.className = 'order-stepper';
-    stepper.setAttribute('role', 'group');
-    stepper.setAttribute('aria-label', `Reorder ${tool.name}`);
-
-    const upBtn = document.createElement('button');
-    upBtn.type = 'button';
-    upBtn.className = 'order-step-btn';
-    upBtn.title = 'Move up';
-    upBtn.setAttribute('aria-label', `Move ${tool.name} up`);
-    upBtn.disabled = index === 0;
-    upBtn.appendChild(createChevronIcon('up'));
-    upBtn.addEventListener('click', () => shiftTool(toolId, 'enabled', -1));
-
-    const downBtn = document.createElement('button');
-    downBtn.type = 'button';
-    downBtn.className = 'order-step-btn';
-    downBtn.title = 'Move down';
-    downBtn.setAttribute('aria-label', `Move ${tool.name} down`);
-    downBtn.disabled = index === total - 1;
-    downBtn.appendChild(createChevronIcon('down'));
-    downBtn.addEventListener('click', () => shiftTool(toolId, 'enabled', 1));
-
-    stepper.append(upBtn, downBtn);
-
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'row-btn danger';
-    removeBtn.textContent = 'Remove';
-    removeBtn.addEventListener('click', () => moveTool(toolId, 'available'));
-
-    actions.append(stepper, removeBtn);
-  } else {
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'row-btn primary';
-    addBtn.textContent = 'Add';
-    addBtn.addEventListener('click', () => moveTool(toolId, 'enabled'));
-    actions.append(addBtn);
+  if (tool.hiddenInPopup) {
+    const hiddenPill = document.createElement('span');
+    hiddenPill.className = 'tool-sim-hidden-pill';
+    hiddenPill.textContent = 'Hidden in popup';
+    barLeft.appendChild(hiddenPill);
   }
 
-  row.append(left, actions);
+  const actionBtn = document.createElement('button');
+  actionBtn.type = 'button';
+  if (zone === 'enabled') {
+    actionBtn.className = 'row-btn danger';
+    actionBtn.textContent = 'Remove';
+    actionBtn.addEventListener('click', () => moveToolToSlot(toolId, 'available'));
+  } else {
+    actionBtn.className = 'row-btn primary';
+    actionBtn.textContent = 'Add';
+    actionBtn.addEventListener('click', () => moveToolToSlot(toolId, 'enabled', 1));
+  }
 
-  row.addEventListener('dragstart', (event) => {
+  bar.append(barLeft, actionBtn);
+
+  const previewCard = createToolPreviewCard(toolId, currentState);
+  item.append(bar, previewCard);
+
+  item.addEventListener('dragstart', (event) => {
     draggedToolId = toolId;
-    row.classList.add('dragging');
+    item.classList.add('dragging');
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', toolId);
   });
 
-  row.addEventListener('dragend', () => {
+  item.addEventListener('dragend', () => {
     draggedToolId = null;
-    row.classList.remove('dragging');
-    enabledListEl.classList.remove('drag-over');
-    availableListEl.classList.remove('drag-over');
-    clearDropIndicators(enabledListEl);
-    clearDropIndicators(availableListEl);
+    item.classList.remove('dragging');
+    for (const dz of [enabledCol1El, enabledCol2El, availableListEl]) {
+      dz.classList.remove('drag-over');
+      clearDropIndicators(dz);
+    }
   });
 
-  return row;
+  return item;
 }
 
 function clearDropIndicators(zoneEl) {
-  for (const row of zoneEl.querySelectorAll('.tool-row.drop-before, .tool-row.drop-after')) {
+  for (const row of zoneEl.querySelectorAll('.tool-sim-item.drop-before, .tool-sim-item.drop-after')) {
     row.classList.remove('drop-before', 'drop-after');
   }
 }
 
 function updateDropIndicator(zoneEl, clientY) {
   clearDropIndicators(zoneEl);
-  const rows = Array.from(zoneEl.querySelectorAll('.tool-row:not(.dragging)'));
+  if (zoneEl === availableListEl) return;
+  const rows = Array.from(zoneEl.querySelectorAll('.tool-sim-item:not(.dragging)'));
   if (!rows.length) return;
   for (let i = 0; i < rows.length; i += 1) {
     const rect = rows[i].getBoundingClientRect();
@@ -370,18 +365,27 @@ function updateDropIndicator(zoneEl, clientY) {
   rows[rows.length - 1].classList.add('drop-after');
 }
 
-function getDropIndex(zoneEl, clientY) {
-  const rows = Array.from(zoneEl.querySelectorAll('.tool-row:not(.dragging)'));
-  for (let i = 0; i < rows.length; i += 1) {
-    const rect = rows[i].getBoundingClientRect();
+function getDropIndex(zoneEl, clientY, clientX) {
+  const items = Array.from(zoneEl.querySelectorAll('.tool-sim-item:not(.dragging)'));
+  if (zoneEl === availableListEl) {
+    for (let i = 0; i < items.length; i += 1) {
+      const rect = items[i].getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2 && clientX < rect.right) {
+        return i;
+      }
+    }
+    return items.length;
+  }
+  for (let i = 0; i < items.length; i += 1) {
+    const rect = items[i].getBoundingClientRect();
     if (clientY < rect.top + rect.height / 2) {
       return i;
     }
   }
-  return rows.length;
+  return items.length;
 }
 
-function bindDropzone(zoneEl, zoneName) {
+function bindDropzone(zoneEl, zoneName, column = 1) {
   zoneEl.addEventListener('dragover', (event) => {
     if (!draggedToolId) return;
     event.preventDefault();
@@ -404,12 +408,12 @@ function bindDropzone(zoneEl, zoneName) {
     const toolId = draggedToolId || event.dataTransfer.getData('text/plain');
     if (!toolId || !TOOL_BY_ID[toolId]) return;
 
-    const targetIndex = getDropIndex(zoneEl, event.clientY);
-    moveTool(toolId, zoneName, targetIndex);
+    const targetIndex = getDropIndex(zoneEl, event.clientY, event.clientX);
+    moveToolToSlot(toolId, zoneName, column, targetIndex);
   });
 }
 
-function renderZone(zoneEl, toolIds, zoneName, emptyMessage) {
+function renderZone(zoneEl, toolIds, zoneName, column, emptyMessage) {
   zoneEl.replaceChildren();
   if (toolIds.length === 0) {
     const empty = document.createElement('div');
@@ -419,10 +423,10 @@ function renderZone(zoneEl, toolIds, zoneName, emptyMessage) {
     return;
   }
 
-  toolIds.forEach((toolId, index) => {
-    const row = createToolRow(toolId, zoneName, index, toolIds.length);
-    if (row) zoneEl.appendChild(row);
-  });
+  for (const toolId of toolIds) {
+    const item = createToolSimItem(toolId, zoneName, column);
+    if (item) zoneEl.appendChild(item);
+  }
 }
 
 function isToolVisibleInArrange(toolId) {
@@ -432,41 +436,44 @@ function isToolVisibleInArrange(toolId) {
   return true;
 }
 
-function captureRowPositions() {
+function captureSimPositions() {
   const map = new Map();
-  for (const row of document.querySelectorAll('#enabledList .tool-row, #availableList .tool-row')) {
-    map.set(row.dataset.toolId, row.getBoundingClientRect().top);
+  for (const item of document.querySelectorAll('#enabledCol1List .tool-sim-item, #enabledCol2List .tool-sim-item, #availableList .tool-sim-item')) {
+    const rect = item.getBoundingClientRect();
+    map.set(item.dataset.toolId, { x: rect.left, y: rect.top });
   }
   return map;
 }
 
-function animateRowPositions(prevPositions, movedToolId) {
-  const rows = Array.from(document.querySelectorAll('#enabledList .tool-row, #availableList .tool-row'));
+function animateSimPositions(prevPositions, movedToolId) {
+  const items = Array.from(document.querySelectorAll('#enabledCol1List .tool-sim-item, #enabledCol2List .tool-sim-item, #availableList .tool-sim-item'));
   const toAnimate = [];
-  for (const row of rows) {
-    const prevTop = prevPositions.get(row.dataset.toolId);
-    if (typeof prevTop === 'number') {
-      const deltaY = prevTop - row.getBoundingClientRect().top;
-      if (Math.abs(deltaY) > 1) {
-        row.style.transition = 'none';
-        row.style.transform = `translateY(${deltaY}px)`;
-        toAnimate.push(row);
+  for (const item of items) {
+    const prev = prevPositions.get(item.dataset.toolId);
+    if (prev) {
+      const rect = item.getBoundingClientRect();
+      const dx = prev.x - rect.left;
+      const dy = prev.y - rect.top;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        item.style.transition = 'none';
+        item.style.transform = `translate(${dx}px, ${dy}px)`;
+        toAnimate.push(item);
       }
     }
-    if (movedToolId && row.dataset.toolId === movedToolId) {
-      row.classList.add('just-moved');
-      row.addEventListener('animationend', () => row.classList.remove('just-moved'), { once: true });
+    if (movedToolId && item.dataset.toolId === movedToolId) {
+      item.classList.add('just-moved');
+      item.addEventListener('animationend', () => item.classList.remove('just-moved'), { once: true });
     }
   }
   if (!toAnimate.length) return;
   requestAnimationFrame(() => {
-    for (const row of toAnimate) {
-      row.style.transition = 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)';
-      row.style.transform = '';
-      row.addEventListener(
+    for (const item of toAnimate) {
+      item.style.transition = 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)';
+      item.style.transform = '';
+      item.addEventListener(
         'transitionend',
         () => {
-          row.style.transition = '';
+          item.style.transition = '';
         },
         { once: true }
       );
@@ -476,27 +483,42 @@ function animateRowPositions(prevPositions, movedToolId) {
 
 function renderArrangeLists(movedToolId = null) {
   if (!currentState) return;
-  const prevPositions = movedToolId ? captureRowPositions() : null;
+  const prevPositions = movedToolId ? captureSimPositions() : null;
   const visibleEnabled = currentState.enabledTools.filter(isToolVisibleInArrange);
   const visibleAvailable = currentState.availableTools.filter(isToolVisibleInArrange);
 
+  const col1Tools = visibleEnabled.filter((id) => getToolPopupColumn(id) !== 2);
+  const col2Tools = visibleEnabled.filter((id) => getToolPopupColumn(id) === 2);
+
   enabledCountEl.textContent = String(visibleEnabled.length);
   availableCountEl.textContent = String(visibleAvailable.length);
+  if (popupModeBadgeEl) {
+    popupModeBadgeEl.textContent = col2Tools.length > 0 ? '2 Columns' : '1 Column';
+  }
 
   renderZone(
-    enabledListEl,
-    visibleEnabled,
+    enabledCol1El,
+    col1Tools,
     'enabled',
-    'Drag tools here or click Add below to show them in the popup.'
+    1,
+    'Drag tools here for Column 1 of the popup.'
+  );
+  renderZone(
+    enabledCol2El,
+    col2Tools,
+    'enabled',
+    2,
+    'Drop a tool here to expand the popup into 2 columns.'
   );
   renderZone(
     availableListEl,
     visibleAvailable,
     'available',
+    1,
     'All tools are currently enabled.'
   );
   if (prevPositions) {
-    animateRowPositions(prevPositions, movedToolId);
+    animateSimPositions(prevPositions, movedToolId);
   }
 }
 
@@ -1036,8 +1058,9 @@ clearFormTargetsBtn.addEventListener('click', () => {
   saveProtectionAndSync({ allowedFormTargets: [] }, false);
 });
 
-bindDropzone(enabledListEl, 'enabled');
-bindDropzone(availableListEl, 'available');
+bindDropzone(enabledCol1El, 'enabled', 1);
+bindDropzone(enabledCol2El, 'enabled', 2);
+bindDropzone(availableListEl, 'available', 1);
 
 function initTabColumns() {
   for (const panel of Object.values(tabPanels)) {
@@ -2065,6 +2088,7 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (
     changes.enabledTools ||
     changes.availableTools ||
+    changes.popupColumns ||
     changes.qol ||
     changes.automation ||
     changes.protection ||

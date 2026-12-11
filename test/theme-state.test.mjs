@@ -42,4 +42,29 @@ describe('theme and primaryColor state', () => {
     expect(brightYellow.border).toBe('rgba(250, 204, 21, 0.32)');
     expect(brightYellow.hover).not.toBe('#facc15');
   });
+
+  test('normalizeState sanitizes popupColumns to enabled col-2 tools only', () => {
+    expect(DEFAULT_STATE.popupColumns).toEqual({});
+    expect(
+      normalizeState({
+        enabledTools: ['sound-control'],
+        availableTools: ['bing-automate', 'dummy-tool'],
+        popupColumns: {
+          'sound-control': 1,
+          'bing-automate': 2,
+          unknown: 2
+        }
+      }).popupColumns
+    ).toEqual({});
+
+    expect(
+      normalizeState({
+        enabledTools: ['sound-control', 'bing-automate'],
+        popupColumns: {
+          'sound-control': 2,
+          'bing-automate': 1
+        }
+      }).popupColumns
+    ).toEqual({ 'sound-control': 2 });
+  });
 });

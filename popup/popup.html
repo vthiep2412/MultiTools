@@ -6,6 +6,7 @@
   <title>Multitools</title>
   <link rel="icon" type="image/svg+xml" href="../icons/icon.svg">
   <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="../shared/tool-cards.css">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -60,15 +61,6 @@
   </header>
 
   <main id="toolsContainer" class="tools-container" hidden></main>
-
-  <section id="siteProtectionBar" class="site-protection-bar" hidden>
-    <div class="site-protection-info">
-      <div class="site-protection-title">Site Protection</div>
-      <div id="siteProtectionHost" class="site-protection-host"></div>
-      <div id="siteProtectionHint" class="site-protection-hint" hidden>Reload tab to apply changes.</div>
-    </div>
-    <button id="toggleSiteTrustBtn" class="site-trust-btn" type="button"></button>
-  </section>
 
   <script type="module" src="popup.js"></script>
 </body>
