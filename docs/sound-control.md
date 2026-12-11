@@ -18,7 +18,7 @@ Click a tab row to expand its editor, or use the quick controls inline.
 | Volume slider | 0-200, step 1. Keyboard arrows work when focused. Scroll wheel moves +/-5%. Double-click resets to 100%. |
 | Percentage badge | Click to type an exact value between 0 and 200. |
 | `0%` / `100%` / `200%` | Presets for mute, default, and maximum boost. |
-| `Mono` | Forces a single output channel. The badge appends `| Mono`. |
+| `Mono` | Forces a single output channel. The badge appends `\| Mono`. |
 | `Solo` / `Unsolo` | Mutes every other audible or altered tab in the window. Solo is disabled when no other tab qualifies. |
 | Speaker icon | Toggles Chrome's own tab mute, independent of the gain setting. The gain config is preserved. |
 | `Reset All` | Appears when any tab is altered or solo is active. Restores every tab to 100%, mono off, solo released. |

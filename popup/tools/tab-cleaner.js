@@ -62,7 +62,7 @@ export async function createTabCleanerCard() {
   const freezeIdleBtn = document.createElement('button');
   freezeIdleBtn.className = 'quick-btn active automation-btn';
   freezeIdleBtn.type = 'button';
-  freezeIdleBtn.textContent = 'Freeze Idle (0)';
+  freezeIdleBtn.textContent = 'Unload Idle (0)';
 
   actions.append(closeDupBtn, freezeIdleBtn);
   card.append(header, infoGrid, listEl, actions);
@@ -77,6 +77,7 @@ export async function createTabCleanerCard() {
 
   let busy = false;
   let scanning = false;
+  let rescanQueued = false;
   let lastSummary = null;
   let refreshTimer = null;
 
@@ -130,7 +131,7 @@ export async function createTabCleanerCard() {
 
     closeDupBtn.textContent = `Close Duplicates (${dupCount})`;
     closeDupBtn.disabled = busy || dupCount === 0;
-    freezeIdleBtn.textContent = `Freeze Idle (${idleCount})`;
+    freezeIdleBtn.textContent = `Unload Idle (${idleCount})`;
     freezeIdleBtn.disabled = busy || idleCount === 0;
 
     listEl.replaceChildren();
@@ -144,7 +145,7 @@ export async function createTabCleanerCard() {
       rowTitle.textContent = 'Window looks clean';
       const rowSub = document.createElement('div');
       rowSub.className = 'tab-cleaner-sub';
-      rowSub.textContent = 'No duplicate or unfrozen idle tabs found.';
+      rowSub.textContent = 'No duplicate or idle tabs to unload.';
       meta.append(rowTitle, rowSub);
       emptyRow.appendChild(meta);
       listEl.appendChild(emptyRow);
@@ -175,7 +176,10 @@ export async function createTabCleanerCard() {
   };
 
   const refreshSummary = async () => {
-    if (scanning) return;
+    if (scanning) {
+      rescanQueued = true;
+      return;
+    }
     scanning = true;
     scanBtn.disabled = true;
     try {
@@ -200,6 +204,10 @@ export async function createTabCleanerCard() {
     } finally {
       scanning = false;
       scanBtn.disabled = false;
+      if (rescanQueued) {
+        rescanQueued = false;
+        scheduleRefresh();
+      }
     }
   };
 

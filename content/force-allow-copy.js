@@ -21,8 +21,20 @@
   let styleEl = null;
   let mountQueued = false;
 
+  const COPY_GUARD_SYM = Symbol.for('r8c.cg');
+
   function handleUnlockedEvent(event) {
     if (!active) return;
+    if (event.type === 'copy') {
+      const copyGuard = globalThis[COPY_GUARD_SYM];
+      if (typeof copyGuard === 'function') {
+        try {
+          copyGuard(event);
+        } catch {
+          // Keep copy unblocked if the guard hook throws.
+        }
+      }
+    }
     event.stopImmediatePropagation();
   }
 

@@ -2867,9 +2867,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (message.type === 'CLOSE_DUPLICATE_TABS' && summary.duplicateTabIds.length > 0) {
           await chrome.tabs.remove(summary.duplicateTabIds).catch(() => {});
           const refreshed = await chrome.tabs.query(queryOpts);
+          const refreshedIds = new Set(refreshed.map((t) => t.id));
           sendResponse({
             ok: true,
-            closedCount: summary.duplicateTabIds.length,
+            closedCount: summary.duplicateTabIds.filter((id) => !refreshedIds.has(id)).length,
             summary: analyzeWindowTabs(refreshed, { capturedTabIds: capturedIds })
           });
           return;
@@ -2887,7 +2888,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const refreshed = await chrome.tabs.query(queryOpts);
           sendResponse({
             ok: true,
-            frozenCount: idleTabs.length,
+            frozenCount: refreshed.filter((t) => idleSet.has(t.id) && t.discarded).length,
             summary: analyzeWindowTabs(refreshed, { capturedTabIds: capturedIds })
           });
           return;

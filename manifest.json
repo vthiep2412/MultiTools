@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Multitools",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoDqdMeDFy20HgwgwlqjWeQMNFFK5lolhPxmGV3/TpWq26L5xRigb5/FJ+qXTsbLcEtE/gXBs9zIYhaE7TeXrupnjFYkA9DGRg5/NLcBd0Z7GHkg8rDasjD5WJkMXr00alQLBSu4OgkzbRllVWXWyOH0ognuJIjb/IBD71JhFguoGdswVfkTyMNGMtvfEjBobV0KFK655yYHeegkon79CjJCmMWEtlbTkqyZuyQ8g95cbxkD/E59bjWMcLwCcK5I2+4LdodrLy0TfTmdoEYGBFCNZiv7ypP7N4lofKaDKnREaSeKvNQGr/Vs/UOGqjqrxE5XVGwpWXNU4qlaF5G1QmQIDAQAB",
   "description": "Customizable browser tools and quality-of-life utilities.",
   "icons": {

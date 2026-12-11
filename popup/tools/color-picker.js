@@ -143,8 +143,10 @@ export async function createColorPickerCard() {
       state = await writeInspectorState({ currentColor: hex, recentColors: nextRecent });
       render();
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (err?.name === 'AbortError') {
         setStatus('Cancelled', 'neutral');
+      } else {
+        setStatus('Pick failed', 'muted');
       }
     }
   });

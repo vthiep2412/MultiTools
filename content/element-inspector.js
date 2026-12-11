@@ -3,6 +3,11 @@
   const rootEl = doc.documentElement;
   if (!rootEl) return;
 
+  const INSPECTOR_CLEANUP_SYM = Symbol.for('r8c.ei');
+  if (typeof globalThis[INSPECTOR_CLEANUP_SYM] === 'function') {
+    globalThis[INSPECTOR_CLEANUP_SYM]();
+  }
+
   const ac = new AbortController();
   const { signal } = ac;
 
@@ -240,7 +245,11 @@
   function cleanup() {
     ac.abort();
     host.remove();
+    if (globalThis[INSPECTOR_CLEANUP_SYM] === cleanup) {
+      delete globalThis[INSPECTOR_CLEANUP_SYM];
+    }
   }
+  globalThis[INSPECTOR_CLEANUP_SYM] = cleanup;
 
   doc.addEventListener(
     'mousemove',

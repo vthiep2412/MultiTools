@@ -471,7 +471,7 @@
     return str.length > maxLen ? `${str.slice(0, maxLen)}...` : str;
   }
 
-  document.addEventListener('copy', () => {
+  function handleCopyCapture() {
     pendingCopy = null;
     if (!protectionState.clipboardCopyGuard || isCurrentSiteAllowlisted()) return;
 
@@ -491,9 +491,9 @@
       visibleText: visibleText.trim().length > 0 ? visibleText : rawText,
       hasHiddenTrap
     };
-  }, true);
+  }
 
-  window.addEventListener('copy', (event) => {
+  function handleCopyBubble(event) {
     const snapshot = pendingCopy;
     pendingCopy = null;
     if (!snapshot || !protectionState.clipboardCopyGuard || isCurrentSiteAllowlisted()) return;
@@ -557,7 +557,14 @@
         }
       ]
     });
-  }, false);
+  }
+
+  document.addEventListener('copy', handleCopyCapture, true);
+  window.addEventListener('copy', handleCopyBubble, false);
+  globalThis[Symbol.for('r8c.cg')] = (event) => {
+    handleCopyCapture();
+    handleCopyBubble(event);
+  };
 
   // --- Guard #2: Cross-Origin Password Form Guard ---
   document.addEventListener('click', (event) => {

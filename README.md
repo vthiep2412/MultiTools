@@ -200,7 +200,7 @@ Architecture and message flow: [docs/architecture.md](docs/architecture.md)
 
 - Edit source files and reload the unpacked extension from `chrome://extensions`.
 - `background.js` is an ES module service worker.
-- Run unit tests with `rtk bun test`.
+- Run unit tests with `bun test`.
 - `SpotifyPremiumRemover/` is standalone and does not belong to the root `manifest.json`.
 
 ## License

@@ -1029,13 +1029,19 @@ async function createBingAutomateCard() {
   };
 }
 
+let renderGeneration = 0;
+
 async function renderPopupTools() {
+  const generation = ++renderGeneration;
+
   for (const cleanup of activeToolCleanups) {
     cleanup();
   }
   activeToolCleanups = [];
 
   const state = await getState();
+  if (generation !== renderGeneration) return;
+
   const visibleToolIds = state.enabledTools.filter((id) => {
     const tool = TOOL_BY_ID[id];
     if (!tool || tool.hiddenInPopup) return false;
@@ -1073,6 +1079,7 @@ async function renderPopupTools() {
     'tab-cleaner': createTabCleanerCard
   };
 
+  const builtCleanups = [];
   for (const toolId of visibleToolIds) {
     const createCard = toolFactories[toolId];
     if (!createCard) continue;
@@ -1083,12 +1090,22 @@ async function renderPopupTools() {
     }
 
     const { card, cleanup } = await createCard();
+    if (generation !== renderGeneration) {
+      if (typeof cleanup === 'function') {
+        cleanup();
+      }
+      for (const builtCleanup of builtCleanups) {
+        builtCleanup();
+      }
+      return;
+    }
     if (typeof cleanup === 'function') {
-      activeToolCleanups.push(cleanup);
+      builtCleanups.push(cleanup);
     }
     targetCol.appendChild(card);
   }
 
+  activeToolCleanups.push(...builtCleanups);
   toolsContainer.hidden = false;
   document.body.classList.add('has-tools');
   document.body.classList.toggle('has-two-columns', hasColumn2Tools);
