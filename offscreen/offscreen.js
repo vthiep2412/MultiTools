@@ -6,6 +6,8 @@
 const pipelines = new Map();
 let sharedAudioCtx = null;
 let suspendTimer = null;
+let suspendPromise = null;
+let activeStarts = 0;
 
 function clampVolume(volumePercent) {
   return Math.max(0, Math.min(200, Math.round(Number(volumePercent) || 0)));
@@ -50,7 +52,18 @@ async function syncAudioContextPowerState() {
 
   if (hasAnyAudiblePipeline()) {
     clearSuspendTimer();
-    if (sharedAudioCtx.state === 'suspended') {
+    if (suspendPromise) {
+      try {
+        await suspendPromise;
+      } catch {
+        // Ignore suspend errors if context closed mid-flight.
+      }
+    }
+    if (
+      sharedAudioCtx &&
+      sharedAudioCtx.state === 'suspended' &&
+      hasAnyAudiblePipeline()
+    ) {
       try {
         await sharedAudioCtx.resume();
       } catch {
@@ -60,7 +73,7 @@ async function syncAudioContextPowerState() {
     return;
   }
 
-  if (suspendTimer === null && sharedAudioCtx.state === 'running') {
+  if (suspendTimer === null && !suspendPromise && sharedAudioCtx.state === 'running') {
     suspendTimer = setTimeout(() => {
       suspendTimer = null;
       if (
@@ -69,15 +82,26 @@ async function syncAudioContextPowerState() {
         pipelines.size > 0 &&
         !hasAnyAudiblePipeline()
       ) {
-        sharedAudioCtx.suspend().catch(() => {});
+        const ctx = sharedAudioCtx;
+        const pending = ctx.suspend().catch(() => {});
+        suspendPromise = pending;
+        pending.finally(() => {
+          if (suspendPromise === pending) {
+            suspendPromise = null;
+          }
+          if (sharedAudioCtx === ctx && hasAnyAudiblePipeline()) {
+            syncAudioContextPowerState();
+          }
+        });
       }
     }, 60);
   }
 }
 
 async function closeSharedAudioContextIfIdle() {
-  if (pipelines.size > 0) return;
+  if (pipelines.size > 0 || activeStarts > 0) return;
   clearSuspendTimer();
+  suspendPromise = null;
   const ctx = sharedAudioCtx;
   sharedAudioCtx = null;
   if (ctx && ctx.state !== 'closed') {
@@ -184,51 +208,82 @@ async function startTabPipeline(tabId, streamId, volumePercent, mono = false) {
     return;
   }
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      mandatory: {
-        chromeMediaSource: 'tab',
-        chromeMediaSourceId: streamId
-      }
-    },
-    video: false
-  });
-
-  const audioCtx = getOrCreateSharedAudioContext();
-  const initialVolume = clampVolume(volumePercent);
-  if (initialVolume > 0 && audioCtx.state === 'suspended') {
-    clearSuspendTimer();
-    await audioCtx.resume();
-  }
-
-  const source = audioCtx.createMediaStreamSource(stream);
-  const monoNode = audioCtx.createGain();
-  const gainNode = audioCtx.createGain();
-
-  const entry = {
-    audioCtx,
-    source,
-    monoNode,
-    gainNode,
-    limiterNode: null,
-    outputRoute: 'none',
-    volume: initialVolume,
-    stream
-  };
-  gainNode.gain.value = clampGain(initialVolume);
-  source.connect(monoNode);
-  monoNode.connect(gainNode);
-  applyAudioNodes(entry, initialVolume, Boolean(mono));
-
-  pipelines.set(tabId, entry);
-  syncAudioContextPowerState();
-
-  for (const track of stream.getTracks()) {
-    track.addEventListener('ended', () => {
-      if (!pipelines.has(tabId)) return;
-      stopTabPipeline(tabId);
-      chrome.runtime.sendMessage({ type: 'OFFSCREEN_STREAM_ENDED', tabId }).catch(() => {});
+  activeStarts += 1;
+  let stream = null;
+  let registered = false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        mandatory: {
+          chromeMediaSource: 'tab',
+          chromeMediaSourceId: streamId
+        }
+      },
+      video: false
     });
+
+    const audioCtx = getOrCreateSharedAudioContext();
+    const initialVolume = clampVolume(volumePercent);
+    if (initialVolume > 0) {
+      clearSuspendTimer();
+      if (suspendPromise) {
+        try {
+          await suspendPromise;
+        } catch {
+          // Ignore suspend errors if context closed mid-flight.
+        }
+      }
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+    }
+
+    const source = audioCtx.createMediaStreamSource(stream);
+    const monoNode = audioCtx.createGain();
+    const gainNode = audioCtx.createGain();
+
+    const entry = {
+      audioCtx,
+      source,
+      monoNode,
+      gainNode,
+      limiterNode: null,
+      outputRoute: 'none',
+      volume: initialVolume,
+      stream
+    };
+    gainNode.gain.value = clampGain(initialVolume);
+    source.connect(monoNode);
+    monoNode.connect(gainNode);
+    applyAudioNodes(entry, initialVolume, Boolean(mono));
+
+    pipelines.set(tabId, entry);
+    registered = true;
+    syncAudioContextPowerState();
+
+    for (const track of stream.getTracks()) {
+      track.addEventListener('ended', () => {
+        if (!pipelines.has(tabId)) return;
+        stopTabPipeline(tabId);
+        chrome.runtime.sendMessage({ type: 'OFFSCREEN_STREAM_ENDED', tabId }).catch(() => {});
+      });
+    }
+  } catch (err) {
+    if (!registered && stream) {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore already-stopped tracks.
+        }
+      }
+    }
+    throw err;
+  } finally {
+    activeStarts = Math.max(0, activeStarts - 1);
+    if (pipelines.size === 0 && activeStarts === 0) {
+      await closeSharedAudioContextIfIdle();
+    }
   }
 }
 

@@ -61,6 +61,7 @@ let badgeDebounceTimer = null;
 
 let cachedState = null;
 let stateLoadPromise = null;
+let stateEpoch = 0;
 
 let cachedTabVolumes = null;
 let tabVolumesLoadPromise = null;
@@ -81,30 +82,55 @@ let debugFrozenLoadPromise = null;
 
 const tabVolumeQueues = new Map();
 const tabMutedCache = new Map();
+const tabMutedWriteEpoch = new Map();
+let tabMutedEpoch = 0;
 const debugFrozenTabs = new Set();
+
+function setCachedTabMuted(tabId, muted, expectedEpoch = null) {
+  if (expectedEpoch !== null) {
+    const currentTabEpoch = tabMutedWriteEpoch.get(tabId) || 0;
+    if (currentTabEpoch > expectedEpoch) {
+      return false;
+    }
+  } else {
+    tabMutedEpoch += 1;
+    tabMutedWriteEpoch.set(tabId, tabMutedEpoch);
+  }
+  tabMutedCache.set(tabId, Boolean(muted));
+  return true;
+}
 
 async function getCachedState() {
   if (cachedState) return cachedState;
   if (!stateLoadPromise) {
-    stateLoadPromise = getState()
+    const epoch = stateEpoch;
+    const loadPromise = getState()
       .then((state) => {
-        cachedState = state;
+        if (epoch === stateEpoch) {
+          cachedState = state;
+        }
         return state;
       })
       .finally(() => {
-        stateLoadPromise = null;
+        if (stateLoadPromise === loadPromise) {
+          stateLoadPromise = null;
+        }
       });
+    stateLoadPromise = loadPromise;
   }
   return stateLoadPromise;
 }
 
 async function saveCachedState(partial) {
   const saved = await saveState(partial);
+  stateEpoch += 1;
   cachedState = saved;
+  stateLoadPromise = null;
   return saved;
 }
 
 function invalidateCachedState() {
+  stateEpoch += 1;
   cachedState = null;
   stateLoadPromise = null;
 }
@@ -234,16 +260,23 @@ async function getTabVolumesMap() {
   return { ...resolved };
 }
 
+async function persistTabVolumesSnapshotLocked(map) {
+  tabVolumesDirty = false;
+  if (tabVolumesWriteTimer !== null) {
+    clearTimeout(tabVolumesWriteTimer);
+    tabVolumesWriteTimer = null;
+  }
+  await chrome.storage.session.set({ tabVolumes: { ...map } });
+}
+
 async function flushPendingTabVolumesWrite() {
   if (tabVolumesWriteTimer !== null) {
     clearTimeout(tabVolumesWriteTimer);
     tabVolumesWriteTimer = null;
   }
-  if (!tabVolumesDirty || !cachedTabVolumes) return;
-  tabVolumesDirty = false;
-  const snapshot = { ...cachedTabVolumes };
   await enqueueSessionAudio(async () => {
-    await chrome.storage.session.set({ tabVolumes: snapshot });
+    if (!tabVolumesDirty || !cachedTabVolumes) return;
+    await persistTabVolumesSnapshotLocked(cachedTabVolumes);
   });
 }
 
@@ -260,50 +293,40 @@ function scheduleTabVolumesPersist() {
 
 async function setStoredTabAudio(tabId, config, { debounce = false } = {}) {
   const next = normalizeAudioConfig(config);
-  const map = await getTabVolumesMap();
-  if (isAlteredAudio(next)) {
-    map[String(tabId)] = next;
-  } else {
-    delete map[String(tabId)];
-  }
-  cachedTabVolumes = map;
+  return enqueueSessionAudio(async () => {
+    const map = await getTabVolumesMap();
+    if (isAlteredAudio(next)) {
+      map[String(tabId)] = next;
+    } else {
+      delete map[String(tabId)];
+    }
+    cachedTabVolumes = map;
 
-  if (debounce) {
-    scheduleTabVolumesPersist();
+    if (debounce) {
+      scheduleTabVolumesPersist();
+      return { ...map };
+    }
+
+    await persistTabVolumesSnapshotLocked(map);
     return { ...map };
-  }
-
-  tabVolumesDirty = false;
-  if (tabVolumesWriteTimer !== null) {
-    clearTimeout(tabVolumesWriteTimer);
-    tabVolumesWriteTimer = null;
-  }
-  const snapshot = { ...map };
-  await enqueueSessionAudio(async () => {
-    await chrome.storage.session.set({ tabVolumes: snapshot });
   });
-  return { ...map };
 }
 
 async function clearStoredTabAudio(tabId) {
-  const map = await getTabVolumesMap();
-  const key = String(tabId);
-  if (!(key in map)) {
-    await flushPendingTabVolumesWrite();
-    return map;
-  }
-  delete map[key];
-  cachedTabVolumes = map;
-  tabVolumesDirty = false;
-  if (tabVolumesWriteTimer !== null) {
-    clearTimeout(tabVolumesWriteTimer);
-    tabVolumesWriteTimer = null;
-  }
-  const snapshot = { ...map };
-  await enqueueSessionAudio(async () => {
-    await chrome.storage.session.set({ tabVolumes: snapshot });
+  return enqueueSessionAudio(async () => {
+    const map = await getTabVolumesMap();
+    const key = String(tabId);
+    if (!(key in map)) {
+      if (tabVolumesDirty && cachedTabVolumes) {
+        await persistTabVolumesSnapshotLocked(cachedTabVolumes);
+      }
+      return map;
+    }
+    delete map[key];
+    cachedTabVolumes = map;
+    await persistTabVolumesSnapshotLocked(map);
+    return { ...map };
   });
-  return { ...map };
 }
 
 async function getSoloState() {
@@ -364,12 +387,15 @@ async function syncCapturedTabGain(tabId, explicitMuted) {
     if (tabMutedCache.has(tabId)) {
       isMuted = tabMutedCache.get(tabId);
     } else {
+      const queryEpoch = tabMutedEpoch;
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       isMuted = Boolean(tab?.mutedInfo?.muted);
-      tabMutedCache.set(tabId, isMuted);
+      if (!setCachedTabMuted(tabId, isMuted, queryEpoch) && tabMutedCache.has(tabId)) {
+        isMuted = tabMutedCache.get(tabId);
+      }
     }
   } else {
-    tabMutedCache.set(tabId, isMuted);
+    setCachedTabMuted(tabId, isMuted);
   }
 
   await chrome.runtime
@@ -381,14 +407,14 @@ async function syncCapturedTabGain(tabId, explicitMuted) {
       mono: cfg.mono
     })
     .catch(() => {
-      offscreenKnownOpen = false;
+      offscreenKnownOpen = null;
     });
 }
 
 async function setChromeTabMuted(tabId, muted) {
   const updatedTab = await chrome.tabs.update(tabId, { muted: Boolean(muted) });
   const actualMuted = Boolean(updatedTab?.mutedInfo?.muted);
-  tabMutedCache.set(tabId, actualMuted);
+  setCachedTabMuted(tabId, actualMuted);
   await enqueueTabVolume(tabId, () => syncCapturedTabGain(tabId, actualMuted));
   scheduleActionBadgeUpdate();
   return actualMuted;
@@ -413,7 +439,7 @@ async function stopOffscreenCapture(tabId) {
       offscreenKnownOpen = false;
     }
   } catch {
-    offscreenKnownOpen = false;
+    offscreenKnownOpen = null;
   }
 }
 
@@ -445,9 +471,12 @@ async function setTabAudio(tabId, partialConfig) {
     if (alreadyCaptured && tabMutedCache.has(tabId)) {
       isMuted = tabMutedCache.get(tabId);
     } else {
+      const queryEpoch = tabMutedEpoch;
       const tab = await chrome.tabs.get(tabId).catch(() => null);
       isMuted = Boolean(tab?.mutedInfo?.muted);
-      tabMutedCache.set(tabId, isMuted);
+      if (!setCachedTabMuted(tabId, isMuted, queryEpoch) && tabMutedCache.has(tabId)) {
+        isMuted = tabMutedCache.get(tabId);
+      }
     }
     const effectiveVolume = isMuted ? 0 : next.volume;
 
@@ -461,7 +490,7 @@ async function setTabAudio(tabId, partialConfig) {
           mono: next.mono
         })
         .catch(() => {
-          offscreenKnownOpen = false;
+          offscreenKnownOpen = null;
           return null;
         });
 
@@ -837,10 +866,12 @@ async function updateActionBadge() {
       return;
     }
 
+    const muteQueryEpoch = tabMutedEpoch;
     let tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (tabs.length === 0) {
       tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     }
+    if (seq !== badgeUpdateSeq) return;
     const activeTab = tabs[0];
     if (!activeTab || typeof activeTab.id !== 'number') {
       await setActionMutedIcon(false);
@@ -848,8 +879,10 @@ async function updateActionBadge() {
       return;
     }
 
-    const activeMuted = Boolean(activeTab.mutedInfo?.muted);
-    tabMutedCache.set(activeTab.id, activeMuted);
+    let activeMuted = Boolean(activeTab.mutedInfo?.muted);
+    if (!setCachedTabMuted(activeTab.id, activeMuted, muteQueryEpoch) && tabMutedCache.has(activeTab.id)) {
+      activeMuted = tabMutedCache.get(activeTab.id);
+    }
     const activeCfg = map[String(activeTab.id)];
     const isActiveMuted = activeMuted || activeCfg?.volume === 0;
 
@@ -2002,11 +2035,8 @@ async function handleTabUpdatedAudioSync(tabId, changeInfo) {
 
   if (changeInfo.mutedInfo && typeof changeInfo.mutedInfo.muted === 'boolean') {
     const nextMuted = changeInfo.mutedInfo.muted;
-    tabMutedCache.set(tabId, nextMuted);
-    const map = await getTabVolumesMap();
-    if (String(tabId) in map) {
-      await enqueueTabVolume(tabId, () => syncCapturedTabGain(tabId, nextMuted));
-    }
+    setCachedTabMuted(tabId, nextMuted);
+    await enqueueTabVolume(tabId, () => syncCapturedTabGain(tabId, nextMuted));
 
     if (nextMuted === false) {
       const soloState = await getSoloState();
@@ -2804,12 +2834,16 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) {
-    await ensureDebugFrozenTabsLoaded();
-    if (debugFrozenTabs.size > 0) {
-      const [activeTab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
-      if (typeof activeTab?.id === 'number') {
-        unfreezeDebugTab(activeTab.id);
+    try {
+      await ensureDebugFrozenTabsLoaded();
+      if (debugFrozenTabs.size > 0) {
+        const [activeTab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+        if (typeof activeTab?.id === 'number') {
+          unfreezeDebugTab(activeTab.id);
+        }
       }
+    } catch {
+      // Ignore debugger-state load failures so badge refresh still runs.
     }
     scheduleActionBadgeUpdate();
   }
@@ -2929,25 +2963,33 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   tabLastOrigin.delete(tabId);
   pendingBgRedirectAlerts.delete(tabId);
   tabMutedCache.delete(tabId);
+  tabMutedWriteEpoch.delete(tabId);
   bypassRedirectCooldown.delete(tabId);
-  await ensureDebugFrozenTabsLoaded();
-  if (debugFrozenTabs.delete(tabId)) {
-    await persistDebugFrozenTabs();
-  }
-  handleTabRemovedAudioCleanup(tabId);
+  handleTabRemovedAudioCleanup(tabId).catch(() => {});
   if (cachedBingRunning !== false) {
     removeTrackedBingTab(tabId);
+  }
+  try {
+    await ensureDebugFrozenTabsLoaded();
+    if (debugFrozenTabs.delete(tabId)) {
+      await persistDebugFrozenTabs();
+    }
+  } catch {
+    // Ignore debugger-state load failures; audio and tab cleanup already dispatched.
   }
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  handleTabUpdatedAudioSync(tabId, changeInfo).catch(() => {});
   if (changeInfo.status === 'loading' || changeInfo.url) {
-    await ensureDebugFrozenTabsLoaded();
-    if (debugFrozenTabs.has(tabId)) {
-      unfreezeDebugTab(tabId);
-    }
+    ensureDebugFrozenTabsLoaded()
+      .then(() => {
+        if (debugFrozenTabs.has(tabId)) {
+          unfreezeDebugTab(tabId);
+        }
+      })
+      .catch(() => {});
   }
-  handleTabUpdatedAudioSync(tabId, changeInfo);
 
   if (cachedBingRunning !== false && (changeInfo.url || changeInfo.status === 'complete')) {
     enqueueBingTabsOp(async () => {
