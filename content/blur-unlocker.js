@@ -14,7 +14,16 @@
     'HEAD',
     'TITLE',
     'NOSCRIPT',
-    'BR'
+    'BR',
+    'PATH',
+    'DEFS',
+    'CLIPPATH',
+    'LINEARGRADIENT',
+    'RADIALGRADIENT',
+    'STOP',
+    'MASK',
+    'SYMBOL',
+    'METADATA'
   ]);
   const BLUR_FN_RE = /blur\(\s*([0-9]*\.?[0-9]+)\s*(px|rem|em)?\s*\)/gi;
 
@@ -22,6 +31,7 @@
   let isApplying = false;
   let rafId = 0;
   let observer = null;
+  let visibilityBound = false;
   const pendingEls = new Set();
   const modified = new Map();
 
@@ -60,52 +70,75 @@
     });
   };
 
-  const processElement = (el) => {
-    if (!el || !el.isConnected || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) return;
+  const readElementUpdate = (el) => {
+    if (!el || !el.isConnected || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) {
+      return null;
+    }
     let computed;
     try {
       computed = getComputedStyle(el);
     } catch {
-      return;
+      return null;
     }
 
     const nextFilter = stripBlurOverLimit(computed.filter);
     const nextBackdrop = stripBlurOverLimit(
       computed.backdropFilter || computed.webkitBackdropFilter
     );
-    if (nextFilter === null && nextBackdrop === null) return;
-
-    saveOriginalStyles(el);
-    isApplying = true;
-    try {
-      if (nextFilter !== null) {
-        el.style.setProperty('filter', nextFilter, 'important');
-      }
-      if (nextBackdrop !== null) {
-        el.style.setProperty('backdrop-filter', nextBackdrop, 'important');
-        el.style.setProperty('-webkit-backdrop-filter', nextBackdrop, 'important');
-      }
-    } finally {
-      isApplying = false;
-    }
+    if (nextFilter === null && nextBackdrop === null) return null;
+    return { el, nextFilter, nextBackdrop };
   };
 
   const flushPending = () => {
     rafId = 0;
-    if (!enabled || pendingEls.size === 0) return;
-    for (const el of modified.keys()) {
-      if (!el.isConnected) modified.delete(el);
+    if (!enabled || document.hidden || pendingEls.size === 0) return;
+
+    if (modified.size > 64) {
+      for (const el of modified.keys()) {
+        if (!el.isConnected) modified.delete(el);
+      }
     }
+
     const batch = Array.from(pendingEls);
     pendingEls.clear();
+
+    // Read phase: measure all pending nodes before writing styles to avoid interleaved layout thrash.
+    const updates = [];
     for (const el of batch) {
-      processElement(el);
+      const update = readElementUpdate(el);
+      if (update) updates.push(update);
+    }
+
+    if (updates.length === 0) return;
+
+    // Write phase: apply inline overrides and discard synchronous self-mutations from the observer queue.
+    isApplying = true;
+    try {
+      for (const { el, nextFilter, nextBackdrop } of updates) {
+        saveOriginalStyles(el);
+        if (nextFilter !== null) {
+          el.style.setProperty('filter', nextFilter, 'important');
+        }
+        if (nextBackdrop !== null) {
+          el.style.setProperty('backdrop-filter', nextBackdrop, 'important');
+          el.style.setProperty('-webkit-backdrop-filter', nextBackdrop, 'important');
+        }
+      }
+    } finally {
+      observer?.takeRecords();
+      isApplying = false;
     }
   };
 
   const scheduleFlush = () => {
-    if (!enabled || rafId) return;
+    if (!enabled || document.hidden || rafId) return;
     rafId = requestAnimationFrame(flushPending);
+  };
+
+  const onVisibilityChange = () => {
+    if (!document.hidden && enabled && pendingEls.size > 0) {
+      scheduleFlush();
+    }
   };
 
   const queueElement = (el) => {
@@ -150,6 +183,7 @@
       }
       modified.clear();
     } finally {
+      observer?.takeRecords();
       isApplying = false;
     }
   };
@@ -185,12 +219,20 @@
     enable() {
       if (enabled) return;
       enabled = true;
+      if (!visibilityBound) {
+        visibilityBound = true;
+        document.addEventListener('visibilitychange', onVisibilityChange);
+      }
       startObserver();
       queueSubtree(document.documentElement || document);
       scheduleFlush();
     },
     disable() {
       enabled = false;
+      if (visibilityBound) {
+        visibilityBound = false;
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       if (observer) {
         observer.disconnect();
         observer = null;

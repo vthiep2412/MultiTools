@@ -7,6 +7,7 @@
   const NativeCustomEvent = globalThis.CustomEvent;
   const nativeDispatch = EventTarget.prototype.dispatchEvent;
   const nativeAddEventListener = EventTarget.prototype.addEventListener;
+  const nativeRemoveEventListener = EventTarget.prototype.removeEventListener;
   const nativeFnToString = Function.prototype.toString;
   const maskedFns = new WeakMap();
 
@@ -62,15 +63,14 @@
     return false;
   }
 
-  readBootAttr();
-  nativeAddEventListener.call(
-    document,
-    BOOT_EVT,
-    () => {
-      readBootAttr();
-    },
-    true
-  );
+  if (!readBootAttr()) {
+    const onBoot = () => {
+      if (readBootAttr()) {
+        nativeRemoveEventListener.call(document, BOOT_EVT, onBoot, true);
+      }
+    };
+    nativeAddEventListener.call(document, BOOT_EVT, onBoot, true);
+  }
 
   function notifyBridge(source) {
     if (!notifyEventName || !bridgeAuth) {
@@ -186,7 +186,6 @@
   // Hook XMLHttpRequest
   const xhrUrls = new WeakMap();
   const xhrListeners = new WeakMap();
-  const nativeRemoveEventListener = EventTarget.prototype.removeEventListener;
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
 

@@ -4,6 +4,7 @@ import {
   NON_SETTINGS_STORAGE_KEYS,
   TOOL_BY_ID,
   deriveAccentTokens,
+  initThemeController,
   normalizeHexColor,
   normalizeState
 } from '../shared/tools-registry.js';
@@ -101,5 +102,58 @@ describe('theme and primaryColor state', () => {
     });
     expect(enabled.qol.forceAllowCopy).toBe(true);
     expect(enabled.qol.saveImageAsPng).toBe(true);
+  });
+
+  test('initThemeController reads only theme and primaryColor keys from storage', async () => {
+    const requestedKeys = [];
+    const prevChrome = globalThis.chrome;
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+
+    const fakeStyleProps = new Map();
+    globalThis.document = {
+      documentElement: {
+        dataset: {},
+        style: {
+          setProperty: (k, v) => fakeStyleProps.set(k, v),
+          removeProperty: (k) => fakeStyleProps.delete(k)
+        }
+      }
+    };
+    globalThis.window = {
+      matchMedia: () => ({
+        matches: true,
+        addEventListener: () => {}
+      })
+    };
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async (keys) => {
+            requestedKeys.push(keys);
+            return { theme: 'light', primaryColor: '#10b981' };
+          },
+          set: async () => {}
+        },
+        onChanged: {
+          addListener: () => {}
+        }
+      }
+    };
+
+    try {
+      let observed = null;
+      await initThemeController(null, (theme, color) => {
+        observed = { theme, color };
+      });
+      expect(requestedKeys).toEqual([['theme', 'primaryColor']]);
+      expect(observed).toEqual({ theme: 'light', color: '#10b981' });
+      expect(globalThis.document.documentElement.dataset.theme).toBe('light');
+      expect(fakeStyleProps.get('--accent')).toBe('#10b981');
+    } finally {
+      globalThis.chrome = prevChrome;
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
   });
 });

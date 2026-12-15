@@ -92,6 +92,7 @@ export async function createQrShareCard() {
   let currentMatrix = null;
   let copyTimer = null;
   let pngTimer = null;
+  let inputTimer = null;
 
   const updateQr = () => {
     const rawValue = urlInput.value;
@@ -127,8 +128,16 @@ export async function createQrShareCard() {
     }
   };
 
-  urlInput.addEventListener('input', updateQr);
+  urlInput.addEventListener('input', () => {
+    clearTimeout(inputTimer);
+    inputTimer = setTimeout(() => {
+      inputTimer = null;
+      updateQr();
+    }, 80);
+  });
   resetBtn.addEventListener('click', () => {
+    clearTimeout(inputTimer);
+    inputTimer = null;
     urlInput.value = tabUrl;
     updateQr();
   });
@@ -183,6 +192,7 @@ export async function createQrShareCard() {
   return {
     card,
     cleanup: () => {
+      clearTimeout(inputTimer);
       clearTimeout(copyTimer);
       clearTimeout(pngTimer);
     }

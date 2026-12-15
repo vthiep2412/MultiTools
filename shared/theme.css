@@ -159,7 +159,6 @@ input[type="range"].mt-range:disabled {
 
 .inline-service-link:hover,
 .inline-service-link:focus-visible {
-  font-weight: 700;
   text-decoration-color: currentColor;
 }
 

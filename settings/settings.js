@@ -165,6 +165,20 @@ let currentState = null;
 let latestUpdateState = null;
 let updateCheckInFlight = false;
 let draggedToolId = null;
+let pendingLocalWriteDepth = 0;
+let suppressEchoUntil = 0;
+
+async function commitLocalState(partial) {
+  pendingLocalWriteDepth += 1;
+  try {
+    const saved = await saveState(partial);
+    currentState = saved;
+    suppressEchoUntil = performance.now() + 300;
+    return saved;
+  } finally {
+    pendingLocalWriteDepth -= 1;
+  }
+}
 
 function switchTab(tabName) {
   for (const btn of navButtons) {
@@ -176,7 +190,7 @@ function switchTab(tabName) {
     panel.classList.toggle('active', active);
   }
   if (tabName === 'about') {
-    runUpdateCheck();
+    runUpdateCheck({ force: false });
   }
 }
 
@@ -185,7 +199,7 @@ for (const btn of navButtons) {
 }
 
 async function updateArrangeState({ enabledTools, availableTools, popupColumns }, movedToolId = null) {
-  currentState = await saveState({
+  await commitLocalState({
     enabledTools,
     availableTools,
     popupColumns
@@ -336,6 +350,7 @@ function createToolSimItem(toolId, zone, column = 1) {
 
   item.addEventListener('dragend', () => {
     draggedToolId = null;
+    cancelScheduledDropIndicator();
     item.classList.remove('dragging');
     for (const dz of [enabledCol1El, enabledCol2El, availableListEl]) {
       dz.classList.remove('drag-over');
@@ -346,25 +361,70 @@ function createToolSimItem(toolId, zone, column = 1) {
   return item;
 }
 
+let lastDropIndicator = { zoneEl: null, row: null, cls: '' };
+let dragoverRafId = 0;
+let pendingDropIndicator = null;
+
+function cancelScheduledDropIndicator() {
+  if (dragoverRafId) {
+    cancelAnimationFrame(dragoverRafId);
+    dragoverRafId = 0;
+  }
+  pendingDropIndicator = null;
+}
+
 function clearDropIndicators(zoneEl) {
+  if (lastDropIndicator.zoneEl === zoneEl) {
+    lastDropIndicator.row?.classList.remove('drop-before', 'drop-after');
+    lastDropIndicator = { zoneEl: null, row: null, cls: '' };
+  }
   for (const row of zoneEl.querySelectorAll('.tool-sim-item.drop-before, .tool-sim-item.drop-after')) {
     row.classList.remove('drop-before', 'drop-after');
   }
 }
 
 function updateDropIndicator(zoneEl, clientY) {
-  clearDropIndicators(zoneEl);
-  if (zoneEl === availableListEl) return;
+  if (zoneEl === availableListEl) {
+    clearDropIndicators(zoneEl);
+    return;
+  }
   const rows = Array.from(zoneEl.querySelectorAll('.tool-sim-item:not(.dragging)'));
-  if (!rows.length) return;
+  if (!rows.length) {
+    clearDropIndicators(zoneEl);
+    return;
+  }
+  let targetRow = rows[rows.length - 1];
+  let targetCls = 'drop-after';
   for (let i = 0; i < rows.length; i += 1) {
     const rect = rows[i].getBoundingClientRect();
     if (clientY < rect.top + rect.height / 2) {
-      rows[i].classList.add('drop-before');
-      return;
+      targetRow = rows[i];
+      targetCls = 'drop-before';
+      break;
     }
   }
-  rows[rows.length - 1].classList.add('drop-after');
+  if (
+    lastDropIndicator.zoneEl === zoneEl &&
+    lastDropIndicator.row === targetRow &&
+    lastDropIndicator.cls === targetCls
+  ) {
+    return;
+  }
+  clearDropIndicators(zoneEl);
+  targetRow.classList.add(targetCls);
+  lastDropIndicator = { zoneEl, row: targetRow, cls: targetCls };
+}
+
+function scheduleDropIndicator(zoneEl, clientY) {
+  pendingDropIndicator = { zoneEl, clientY };
+  if (dragoverRafId) return;
+  dragoverRafId = requestAnimationFrame(() => {
+    dragoverRafId = 0;
+    const req = pendingDropIndicator;
+    pendingDropIndicator = null;
+    if (!req || !draggedToolId) return;
+    updateDropIndicator(req.zoneEl, req.clientY);
+  });
 }
 
 function getDropIndex(zoneEl, clientY, clientX) {
@@ -393,11 +453,14 @@ function bindDropzone(zoneEl, zoneName, column = 1) {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     zoneEl.classList.add('drag-over');
-    updateDropIndicator(zoneEl, event.clientY);
+    scheduleDropIndicator(zoneEl, event.clientY);
   });
 
   zoneEl.addEventListener('dragleave', (event) => {
     if (!zoneEl.contains(event.relatedTarget)) {
+      if (pendingDropIndicator?.zoneEl === zoneEl) {
+        cancelScheduledDropIndicator();
+      }
       zoneEl.classList.remove('drag-over');
       clearDropIndicators(zoneEl);
     }
@@ -405,6 +468,7 @@ function bindDropzone(zoneEl, zoneName, column = 1) {
 
   zoneEl.addEventListener('drop', (event) => {
     event.preventDefault();
+    cancelScheduledDropIndicator();
     zoneEl.classList.remove('drag-over');
     clearDropIndicators(zoneEl);
     const toolId = draggedToolId || event.dataTransfer.getData('text/plain');
@@ -770,7 +834,7 @@ function renderExperimentalControls() {
 async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
   protectionNotice.hidden = true;
   try {
-    currentState = await saveState({ protection: protectionPartial });
+    await commitLocalState({ protection: protectionPartial });
     renderQolSwitches();
     if (syncScripts) {
       const res = await chrome.runtime.sendMessage({ type: 'SYNC_PROTECTION' });
@@ -788,7 +852,7 @@ async function saveProtectionAndSync(protectionPartial, syncScripts = true) {
 async function saveQolAndSync(qolPartial) {
   tabFreezeNotice.hidden = true;
   try {
-    currentState = await saveState({ qol: qolPartial });
+    await commitLocalState({ qol: qolPartial });
     renderQolSwitches();
     return await chrome.runtime.sendMessage({ type: 'SYNC_QOL' });
   } catch {
@@ -856,7 +920,7 @@ function bindTabMenuToggle(toggleEl, noticeEl, stateKey) {
   toggleEl.addEventListener('change', async () => {
     noticeEl.hidden = true;
     try {
-      currentState = await saveState({
+      await commitLocalState({
         qol: { [stateKey]: toggleEl.checked }
       });
       const res = await chrome.runtime.sendMessage({ type: 'SYNC_QOL' });
@@ -1166,7 +1230,7 @@ async function savePrimaryColor(rawColor) {
   const activeTheme = currentState?.theme || 'dark';
   applyPrimaryColor(normalized, resolveTheme(activeTheme));
   renderAppearanceControls(activeTheme, normalized);
-  currentState = await saveState({ primaryColor: normalized });
+  await commitLocalState({ primaryColor: normalized });
 }
 
 for (const btn of themePillButtons) {
@@ -1175,7 +1239,7 @@ for (const btn of themePillButtons) {
     const activeColor = currentState?.primaryColor || '';
     applyTheme(nextTheme, activeColor);
     renderAppearanceControls(nextTheme, activeColor);
-    currentState = await saveState({ theme: nextTheme });
+    await commitLocalState({ theme: nextTheme });
   });
 }
 
@@ -1226,7 +1290,7 @@ initThemeController(null, (theme, primaryColor) => {
 });
 
 async function saveBingAutomation(patch) {
-  currentState = await saveState({
+  await commitLocalState({
     automation: { bing: patch }
   });
   renderAutomationSettings();
@@ -1442,14 +1506,14 @@ bingOpenPointBreakdownToggle.addEventListener('change', () => {
 });
 
 showExperimentalToggle.addEventListener('change', async () => {
-  currentState = await saveState({
+  await commitLocalState({
     showExperimental: showExperimentalToggle.checked
   });
   renderExperimentalControls();
 });
 
 devModeToggle.addEventListener('change', async () => {
-  currentState = await saveState({
+  await commitLocalState({
     devMode: devModeToggle.checked
   });
   renderExperimentalControls();
@@ -1960,14 +2024,17 @@ function openUpdateModal(state) {
   closeBtn.focus();
 }
 
-async function runUpdateCheck() {
+async function runUpdateCheck({ force = false } = {}) {
   if (updateCheckInFlight) return;
   updateCheckInFlight = true;
   checkUpdatesBtn.disabled = true;
   checkUpdatesBtn.textContent = 'Checking...';
   setUpdateNotice();
   try {
-    const res = await chrome.runtime.sendMessage({ type: 'CHECK_FOR_UPDATES', force: true });
+    const res = await chrome.runtime.sendMessage({
+      type: 'CHECK_FOR_UPDATES',
+      force: Boolean(force)
+    });
     renderUpdateState(res?.state || null, res?.ok ? '' : (res?.error || 'Failed to check for updates.'));
   } catch (err) {
     setUpdateNotice(err?.message || 'Failed to check for updates.', 'error');
@@ -1979,7 +2046,7 @@ async function runUpdateCheck() {
 }
 
 checkUpdatesBtn.addEventListener('click', () => {
-  runUpdateCheck();
+  runUpdateCheck({ force: true });
 });
 
 openUpdateModalBtn.addEventListener('click', () => {
@@ -2092,26 +2159,52 @@ async function init() {
   }
 }
 
+const REACTIVE_SETTINGS_KEYS = [
+  'enabledTools',
+  'availableTools',
+  'popupColumns',
+  'qol',
+  'automation',
+  'protection',
+  'showExperimental',
+  'devMode'
+];
+
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== 'local') return;
   if (changes.updateCheckState) {
     renderUpdateState(changes.updateCheckState.newValue || null);
   }
-  if (
-    changes.enabledTools ||
-    changes.availableTools ||
-    changes.popupColumns ||
-    changes.qol ||
-    changes.automation ||
-    changes.protection ||
-    changes.showExperimental ||
-    changes.devMode
-  ) {
-    currentState = await getState();
-    renderArrangeLists();
-    renderQolSwitches();
-    renderAutomationSettings();
+
+  const changedKeys = REACTIVE_SETTINGS_KEYS.filter((key) => Boolean(changes[key]));
+  if (changedKeys.length === 0) return;
+
+  if (pendingLocalWriteDepth > 0) return;
+
+  if (currentState && performance.now() <= suppressEchoUntil) {
+    const isSelfEcho = changedKeys.every((key) => {
+      try {
+        return JSON.stringify(changes[key].newValue) === JSON.stringify(currentState[key]);
+      } catch {
+        return false;
+      }
+    });
+    if (isSelfEcho) return;
   }
+
+  currentState = await getState();
+
+  const arrangeChanged = Boolean(
+    changes.enabledTools || changes.availableTools || changes.popupColumns || changes.automation || changes.showExperimental
+  );
+  const qolChanged = Boolean(
+    changes.qol || changes.protection || changes.devMode || changes.showExperimental
+  );
+  const automationChanged = Boolean(changes.automation || changes.devMode);
+
+  if (arrangeChanged) renderArrangeLists();
+  if (qolChanged) renderQolSwitches();
+  if (automationChanged) renderAutomationSettings();
 });
 
 init();

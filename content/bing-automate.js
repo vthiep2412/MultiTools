@@ -172,18 +172,32 @@
     };
   }
 
-  async function saveRuntime(patch) {
-    const current = await getRuntime();
-    const next = { ...current, ...patch };
-    await chrome.storage.local.set({ bingAutomationRuntime: next });
+  let runtimeSaveQueue = Promise.resolve();
+
+  function enqueueRuntimeOp(fn) {
+    const next = runtimeSaveQueue.then(fn, fn);
+    runtimeSaveQueue = next.catch(() => {});
     return next;
   }
 
-  async function addTabToClose(url, timeout = jitterMs(5000)) {
-    if (!url) return;
-    const rt = await getRuntime();
-    const tabsToClose = [...rt.tabsToClose, { url, timeout }];
-    await saveRuntime({ tabsToClose });
+  function saveRuntime(patch) {
+    return enqueueRuntimeOp(async () => {
+      const current = await getRuntime();
+      const next = { ...current, ...patch };
+      await chrome.storage.local.set({ bingAutomationRuntime: next });
+      return next;
+    });
+  }
+
+  function addTabToClose(url, timeout = jitterMs(5000)) {
+    if (!url) return Promise.resolve();
+    return enqueueRuntimeOp(async () => {
+      const current = await getRuntime();
+      const tabsToClose = [...current.tabsToClose, { url, timeout }];
+      const next = { ...current, tabsToClose };
+      await chrome.storage.local.set({ bingAutomationRuntime: next });
+      return next;
+    });
   }
 
   function waitForElements(selectors, callback, maxWaitMs = jitterMs(5000, 300), startedAt = Date.now()) {
@@ -517,18 +531,28 @@
         return result;
       };
 
+      const slotIframes = new Map();
+      const getRandomFrameName = () => {
+        const buf = new Uint8Array(6);
+        crypto.getRandomValues(buf);
+        return `f_${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+      };
+
       const getOrCreateSilentFrame = (slotIndex) => {
-        const frameName = `rewardsSilentFrame_${slotIndex}`;
-        let iframe = document.querySelector(`iframe[name="${frameName}"]`);
-        if (!iframe) {
-          iframe = document.createElement('iframe');
-          iframe.name = frameName;
-          iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-          iframe.style.cssText =
-            'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
-          document.body.appendChild(iframe);
+        let entry = slotIframes.get(slotIndex);
+        if (entry && entry.iframe.isConnected) {
+          return entry;
         }
-        return { iframe, frameName };
+        const frameName = entry ? entry.frameName : getRandomFrameName();
+        const iframe = document.createElement('iframe');
+        iframe.name = frameName;
+        iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+        iframe.style.cssText =
+          'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
+        document.body.appendChild(iframe);
+        entry = { iframe, frameName };
+        slotIframes.set(slotIndex, entry);
+        return entry;
       };
 
       const runCardInFrame = (card, iframe, frameName) =>
@@ -550,8 +574,18 @@
           const onLoad = () => finishStep();
           iframe.addEventListener('load', onLoad, { once: true });
           fallbackId = trackTimeout(finishStep, jitterMs(5000));
+          const hadTarget = card.hasAttribute('target');
+          const prevTarget = card.getAttribute('target');
           card.target = frameName;
-          card.click();
+          try {
+            card.click();
+          } finally {
+            if (hadTarget && prevTarget !== null) {
+              card.setAttribute('target', prevTarget);
+            } else {
+              card.removeAttribute('target');
+            }
+          }
         });
 
       const clickBatch = async (cards, clickedUrls, clickedElements) => {

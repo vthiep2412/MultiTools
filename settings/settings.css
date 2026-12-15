@@ -1142,11 +1142,9 @@
   background: transparent;
   cursor: pointer;
   user-select: none;
+  will-change: transform;
   filter: drop-shadow(0 8px 18px rgba(17, 24, 39, 0.38)) drop-shadow(0 0 2px rgba(var(--accent-rgb), 0.9));
-  transition:
-    left 0.65s cubic-bezier(0.22, 1.28, 0.36, 1),
-    top 0.65s cubic-bezier(0.22, 1.28, 0.36, 1),
-    transform 0.65s cubic-bezier(0.22, 1.28, 0.36, 1);
+  transition: transform 0.65s cubic-bezier(0.22, 1.28, 0.36, 1);
 }
 
 .about-scattered-tool:hover {
@@ -1155,10 +1153,7 @@
 
 .about-scattered-tool.is-returning {
   pointer-events: none;
-  transition:
-    left 0.42s cubic-bezier(0.4, 0, 0.2, 1),
-    top 0.42s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.42s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.42s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .about-boom-layer {

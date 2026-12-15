@@ -70,17 +70,35 @@
   };
 
   let themeMode = 'dark';
+  let cachedIsAllowlisted = false;
   let pendingCopy = null;
   let lastSubmitter = null;
   let lastSubmitterTimer = null;
   let activeModalHost = null;
+  let activeModalCleanup = null;
   let fullscreenBannerHost = null;
   let fullscreenObserver = null;
+  let fullscreenRafId = 0;
+  let fullscreenPendingRoots = new Set();
   let oauthBannerHost = null;
+  let oauthDismissed = false;
+  let oauthObserver = null;
+  let oauthTimer = null;
   let blobOverlayHost = null;
   let blobGuardBypassed = false;
+  let blobObserver = null;
+  let blobRafId = 0;
   let bgRedirectBannerHost = null;
+  let lastRecordedAnchor = null;
   const bypassedForms = new WeakSet();
+
+  const guardListenerState = {
+    copy: false,
+    form: false,
+    paste: false,
+    fullscreen: false,
+    linkSwap: false
+  };
 
   function syncSessionSeed() {
     if (!chrome?.storage?.session) return;
@@ -132,14 +150,16 @@
       protectionAllowlist: Array.isArray(raw.protectionAllowlist) ? raw.protectionAllowlist : [],
       allowedFormTargets: Array.isArray(raw.allowedFormTargets) ? raw.allowedFormTargets : []
     };
+    cachedIsAllowlisted = isHostInAllowlist(location.hostname, protectionState.protectionAllowlist);
     syncMainGuardConfig();
+    syncGuardListeners();
   }
 
   function loadInitialState() {
     chrome.storage.local.get(['protection', 'theme']).then((data) => {
       if (data?.protection) applyProtectionConfig(data.protection);
       if (data?.theme) themeMode = data.theme;
-      if (!protectionState.fullscreenLoginGuard || isCurrentSiteAllowlisted()) {
+      if (!protectionState.fullscreenLoginGuard || cachedIsAllowlisted) {
         removeFullscreenBanner();
       }
       evaluateOAuthBanner?.();
@@ -151,7 +171,7 @@
     if (areaName !== 'local') return;
     if (changes.protection?.newValue) {
       applyProtectionConfig(changes.protection.newValue);
-      if (!protectionState.fullscreenLoginGuard || isCurrentSiteAllowlisted()) {
+      if (!protectionState.fullscreenLoginGuard || cachedIsAllowlisted) {
         removeFullscreenBanner();
       }
       evaluateOAuthBanner?.();
@@ -162,8 +182,9 @@
     }
   });
 
-  syncSessionSeed();
-  loadInitialState();
+  function isCurrentSiteAllowlisted() {
+    return cachedIsAllowlisted;
+  }
 
   function normalizeHost(host) {
     return String(host || '').toLowerCase().replace(/\.+$/, '');
@@ -178,10 +199,6 @@
       if (host === clean || host.endsWith(`.${clean}`)) return true;
     }
     return false;
-  }
-
-  function isCurrentSiteAllowlisted() {
-    return isHostInAllowlist(location.hostname, protectionState.protectionAllowlist);
   }
 
   function getRootDomain(hostname) {
@@ -238,6 +255,10 @@
   }
 
   function closeModal() {
+    if (activeModalCleanup) {
+      activeModalCleanup();
+      activeModalCleanup = null;
+    }
     if (activeModalHost) {
       activeModalHost.remove();
       activeModalHost = null;
@@ -245,8 +266,16 @@
   }
 
   function openGuardModal(modalConfig) {
-    const { title, description, fields, actions } = modalConfig;
+    const { title, description, fields, actions, onDismiss } = modalConfig;
     closeModal();
+    let settled = false;
+    const dismissModal = () => {
+      closeModal();
+      if (!settled) {
+        settled = true;
+        onDismiss?.();
+      }
+    };
     const p = getUiPalette();
     const host = document.createElement('div');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
@@ -341,10 +370,12 @@
       btn.textContent = act.label;
       btn.addEventListener('click', () => {
         if (act.confirm) {
+          settled = true;
           openGuardModal({
             title: act.confirm.title,
             description: act.confirm.description,
             fields,
+            onDismiss,
             actions: [
               {
                 label: 'Back',
@@ -359,6 +390,7 @@
           });
           return;
         }
+        settled = true;
         closeModal();
         act.onClick?.();
       });
@@ -368,8 +400,18 @@
     backdrop.appendChild(card);
 
     backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) closeModal();
+      if (e.target === backdrop) dismissModal();
     });
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        dismissModal();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    activeModalCleanup = () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
 
     shadow.append(style, backdrop);
     (document.documentElement || document.body).appendChild(host);
@@ -385,10 +427,18 @@
   }
 
   // --- Guard #1: Clipboard & Hidden-Text Copy Guard ---
-  function isNodeExcludedFromVisibleCopy(el) {
+  function isNodeExcludedFromVisibleCopy(el, exclusionCache) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    const visited = [];
     let cur = el;
+    let excluded = false;
+
     while (cur && cur.nodeType === Node.ELEMENT_NODE) {
+      if (exclusionCache && exclusionCache.has(cur)) {
+        excluded = exclusionCache.get(cur);
+        break;
+      }
+      visited.push(cur);
       const cs = getComputedStyle(cur);
       if (
         cs.display === 'none' ||
@@ -403,7 +453,8 @@
         cs.clip === 'rect(0px, 0px, 0px, 0px)' ||
         cs.clipPath === 'inset(50%)'
       ) {
-        return true;
+        excluded = true;
+        break;
       }
       if (cs.position === 'absolute' || cs.position === 'fixed') {
         const rect = cur.getBoundingClientRect();
@@ -413,21 +464,29 @@
           rect.left > window.innerWidth + 50 ||
           (rect.width <= 1 && rect.height <= 1 && cs.overflow === 'hidden')
         ) {
-          return true;
+          excluded = true;
+          break;
         }
       }
       cur = cur.parentElement;
     }
-    return false;
+
+    if (exclusionCache) {
+      for (const node of visited) {
+        exclusionCache.set(node, excluded);
+      }
+    }
+    return excluded;
   }
 
   function extractVisibleSelectionText(selection) {
     let visible = '';
+    const exclusionCache = new Map();
     for (let r = 0; r < selection.rangeCount; r += 1) {
       const range = selection.getRangeAt(r);
       const ancestor = range.commonAncestorContainer;
       if (ancestor.nodeType === Node.TEXT_NODE) {
-        if (!isNodeExcludedFromVisibleCopy(ancestor.parentElement)) {
+        if (!isNodeExcludedFromVisibleCopy(ancestor.parentElement, exclusionCache)) {
           visible += range.toString();
         }
         continue;
@@ -435,7 +494,7 @@
       const walker = document.createTreeWalker(ancestor, NodeFilter.SHOW_TEXT);
       let node = walker.nextNode();
       while (node) {
-        if (range.intersectsNode(node) && !isNodeExcludedFromVisibleCopy(node.parentElement)) {
+        if (range.intersectsNode(node) && !isNodeExcludedFromVisibleCopy(node.parentElement, exclusionCache)) {
           let text = node.nodeValue || '';
           if (node === range.startContainer && node === range.endContainer) {
             text = text.slice(range.startOffset, range.endOffset);
@@ -559,15 +618,13 @@
     });
   }
 
-  document.addEventListener('copy', handleCopyCapture, true);
-  window.addEventListener('copy', handleCopyBubble, false);
   globalThis[Symbol.for('r8c.cg')] = (event) => {
     handleCopyCapture();
     handleCopyBubble(event);
   };
 
   // --- Guard #2: Cross-Origin Password Form Guard ---
-  document.addEventListener('click', (event) => {
+  function handleFormClickCapture(event) {
     const btn = event.target?.closest?.('button[formaction], input[type="submit"][formaction], input[type="image"][formaction]');
     if (btn) {
       lastSubmitter = btn;
@@ -576,7 +633,7 @@
         lastSubmitter = null;
       }, 500);
     }
-  }, true);
+  }
 
   function formContainsSensitiveField(form) {
     if (!form?.elements) return false;
@@ -603,7 +660,7 @@
     HTMLFormElement.prototype.submit.call(form);
   }
 
-  document.addEventListener('submit', (event) => {
+  function handleFormSubmitCapture(event) {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     if (bypassedForms.has(form)) return;
@@ -672,7 +729,7 @@
         }
       ]
     });
-  }, true);
+  }
 
   // --- Guard #3: Secret & API-Key Paste Guard (default off) ---
   const SECRET_PATTERNS = [
@@ -717,7 +774,7 @@
     }
   }
 
-  document.addEventListener('paste', (event) => {
+  function handlePasteCapture(event) {
     if (!protectionState.secretPasteGuard || isCurrentSiteAllowlisted()) return;
     const text = event.clipboardData?.getData('text/plain');
     if (!text || text.length < 14) return;
@@ -762,10 +819,18 @@
         }
       ]
     });
-  }, true);
+  }
 
   // --- Guard #5: Fullscreen Login Spoof Guard (default off) ---
+  const LOGIN_INPUT_SELECTOR =
+    'input[type="password"], input[autocomplete="current-password"], input[autocomplete="new-password"]';
+
   function removeFullscreenBanner() {
+    if (fullscreenRafId) {
+      cancelAnimationFrame(fullscreenRafId);
+      fullscreenRafId = 0;
+    }
+    fullscreenPendingRoots.clear();
     if (fullscreenObserver) {
       fullscreenObserver.disconnect();
       fullscreenObserver = null;
@@ -777,12 +842,9 @@
   }
 
   function hasLoginPromptInside(rootEl) {
-    if (!rootEl?.querySelector) return false;
-    return Boolean(
-      rootEl.querySelector(
-        'input[type="password"], input[autocomplete="current-password"], input[autocomplete="new-password"]'
-      )
-    );
+    if (!rootEl) return false;
+    if (rootEl.matches?.(LOGIN_INPUT_SELECTOR)) return true;
+    return Boolean(rootEl.querySelector?.(LOGIN_INPUT_SELECTOR));
   }
 
   function showFullscreenWarningBanner(fsRoot) {
@@ -850,7 +912,7 @@
     fullscreenBannerHost = host;
   }
 
-  document.addEventListener('fullscreenchange', () => {
+  function handleFullscreenChange() {
     const fsRoot = document.fullscreenElement;
     if (!fsRoot || !protectionState.fullscreenLoginGuard || isCurrentSiteAllowlisted()) {
       removeFullscreenBanner();
@@ -863,18 +925,43 @@
     }
 
     if (fullscreenObserver) fullscreenObserver.disconnect();
-    fullscreenObserver = new MutationObserver(() => {
-      if (document.fullscreenElement === fsRoot && hasLoginPromptInside(fsRoot)) {
-        showFullscreenWarningBanner(fsRoot);
-        fullscreenObserver?.disconnect();
-        fullscreenObserver = null;
+    fullscreenPendingRoots.clear();
+
+    const checkAddedRoots = () => {
+      fullscreenRafId = 0;
+      if (document.fullscreenElement !== fsRoot || !protectionState.fullscreenLoginGuard || isCurrentSiteAllowlisted()) {
+        fullscreenPendingRoots.clear();
+        return;
+      }
+      const roots = Array.from(fullscreenPendingRoots);
+      fullscreenPendingRoots.clear();
+      for (const root of roots) {
+        if (root.isConnected && hasLoginPromptInside(root)) {
+          showFullscreenWarningBanner(fsRoot);
+          fullscreenObserver?.disconnect();
+          fullscreenObserver = null;
+          return;
+        }
+      }
+    };
+
+    fullscreenObserver = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (node.nodeType === 1) {
+            fullscreenPendingRoots.add(node);
+          }
+        }
+      }
+      if (fullscreenPendingRoots.size > 0 && !fullscreenRafId) {
+        fullscreenRafId = requestAnimationFrame(checkAddedRoots);
       }
     });
     fullscreenObserver.observe(fsRoot, { childList: true, subtree: true });
-  });
+  }
 
   // --- Shared Top Alert Banner Helper (OAuth & Background Redirect) ---
-  function mountTopWarningBanner({ titleText, summaryText, leaveLabel = 'Leave Page', onLeave }) {
+  function mountTopWarningBanner({ titleText, summaryText, leaveLabel = 'Leave Page', onLeave, onDismiss }) {
     const p = getUiPalette();
     const host = document.createElement('div');
     host.style.cssText = 'all:initial;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;width:min(720px,calc(100vw - 24px));';
@@ -931,7 +1018,10 @@
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
     dismissBtn.textContent = 'Dismiss';
-    dismissBtn.addEventListener('click', () => host.remove());
+    dismissBtn.addEventListener('click', () => {
+      host.remove();
+      onDismiss?.();
+    });
     actions.appendChild(dismissBtn);
 
     bar.append(copy, actions);
@@ -979,6 +1069,7 @@
           { label: 'Current site', value: location.hostname },
           { label: 'Attempted clipboard payload', value: truncatePreview(detail.payload) }
         ],
+        onDismiss: () => sendMainDecision(detail.id, false),
         actions: [
           {
             label: 'Block Write',
@@ -1024,6 +1115,7 @@
           { label: 'Current site', value: location.hostname },
           { label: 'Matched snippet', value: maskSecretPreview(detail.preview) }
         ],
+        onDismiss: () => sendMainDecision(detail.id, false),
         actions: [
           {
             label: 'Block Message',
@@ -1077,26 +1169,58 @@
     return false;
   }
 
-  function detectOAuthCapabilities() {
-    const params = new URLSearchParams(location.search);
-    const haystack = [
-      params.get('scope') || '',
-      params.get('access_type') || '',
-      document.body?.innerText?.slice(0, 6000) || ''
-    ].join('\n');
+  function stopOAuthObserver() {
+    if (oauthTimer) {
+      clearTimeout(oauthTimer);
+      oauthTimer = null;
+    }
+    if (oauthObserver) {
+      oauthObserver.disconnect();
+      oauthObserver = null;
+    }
+  }
 
-    const found = [];
+  function matchOAuthRules(text, found) {
+    if (!text) return;
     for (const rule of OAUTH_CAPABILITY_RULES) {
-      if (rule.re.test(haystack) && !found.includes(rule.label)) {
+      if (rule.re.test(text) && !found.includes(rule.label)) {
         found.push(rule.label);
       }
     }
+  }
+
+  function detectOAuthCapabilities() {
+    const found = [];
+    const params = new URLSearchParams(location.search);
+    const urlText = [params.get('scope') || '', params.get('access_type') || ''].join('\n');
+    matchOAuthRules(urlText, found);
+
+    const bodyText = document.body?.textContent?.slice(0, 6000) || '';
+    matchOAuthRules(bodyText, found);
     return found;
+  }
+
+  function startOAuthObserver() {
+    if (oauthObserver || oauthDismissed || window !== window.top || !isOAuthConsentPage()) return;
+    if (!protectionState.oauthScopeGuard || isCurrentSiteAllowlisted()) return;
+    const scheduleOAuthCheck = () => {
+      if (oauthDismissed) {
+        stopOAuthObserver();
+        return;
+      }
+      if (oauthTimer) clearTimeout(oauthTimer);
+      oauthTimer = setTimeout(evaluateOAuthBanner, 250);
+    };
+    const root = document.documentElement || document.body;
+    if (!root) return;
+    oauthObserver = new MutationObserver(scheduleOAuthCheck);
+    oauthObserver.observe(root, { childList: true, subtree: true });
   }
 
   function evaluateOAuthBanner() {
     if (window !== window.top) return;
-    if (!protectionState.oauthScopeGuard || isCurrentSiteAllowlisted() || !isOAuthConsentPage()) {
+    if (oauthDismissed || !protectionState.oauthScopeGuard || isCurrentSiteAllowlisted() || !isOAuthConsentPage()) {
+      stopOAuthObserver();
       if (oauthBannerHost) {
         oauthBannerHost.remove();
         oauthBannerHost = null;
@@ -1104,29 +1228,40 @@
       return;
     }
 
-    const capabilities = detectOAuthCapabilities();
-    if (capabilities.length === 0) return;
-    if (oauthBannerHost && document.contains(oauthBannerHost)) return;
+    if (oauthBannerHost && document.contains(oauthBannerHost)) {
+      stopOAuthObserver();
+      return;
+    }
 
+    const capabilities = detectOAuthCapabilities();
+    if (capabilities.length === 0) {
+      startOAuthObserver();
+      return;
+    }
+
+    stopOAuthObserver();
     oauthBannerHost = mountTopWarningBanner({
       titleText: 'High-Privilege OAuth Access Requested',
       summaryText: `Before clicking Allow, verify you trust this app to: ${capabilities.join('; ')}.`,
       leaveLabel: 'Cancel & Leave',
-      onLeave: leaveCurrentPageSafely
+      onLeave: () => {
+        oauthDismissed = true;
+        stopOAuthObserver();
+        leaveCurrentPageSafely();
+      },
+      onDismiss: () => {
+        oauthDismissed = true;
+        oauthBannerHost = null;
+        stopOAuthObserver();
+      }
     });
   }
 
   if (isOAuthConsentPage() && window === window.top) {
-    let oauthTimer = null;
-    const scheduleOAuthCheck = () => {
-      if (oauthTimer) clearTimeout(oauthTimer);
-      oauthTimer = setTimeout(evaluateOAuthBanner, 250);
-    };
-    document.addEventListener('DOMContentLoaded', scheduleOAuthCheck, { once: true });
-    const oauthObserver = new MutationObserver(scheduleOAuthCheck);
-    if (document.documentElement) {
-      oauthObserver.observe(document.documentElement, { childList: true, subtree: true });
-    }
+    document.addEventListener('DOMContentLoaded', () => {
+      if (!oauthDismissed) evaluateOAuthBanner();
+    }, { once: true });
+    startOAuthObserver();
   }
 
   // --- Guard #3: blob: and data: URL Credential Guard ---
@@ -1142,7 +1277,19 @@
     );
   }
 
+  function stopBlobObserver() {
+    if (blobRafId) {
+      cancelAnimationFrame(blobRafId);
+      blobRafId = 0;
+    }
+    if (blobObserver) {
+      blobObserver.disconnect();
+      blobObserver = null;
+    }
+  }
+
   function removeBlobOverlay() {
+    stopBlobObserver();
     if (blobOverlayHost) {
       blobOverlayHost.remove();
       blobOverlayHost = null;
@@ -1154,9 +1301,13 @@
       removeBlobOverlay();
       return;
     }
+    if (blobOverlayHost && document.contains(blobOverlayHost)) {
+      stopBlobObserver();
+      return;
+    }
     if (!pageHasCredentialFields()) return;
-    if (blobOverlayHost && document.contains(blobOverlayHost)) return;
 
+    stopBlobObserver();
     const p = getUiPalette();
     const host = document.createElement('div');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
@@ -1241,9 +1392,18 @@
   }
 
   if (isBlobOrDataPage()) {
-    document.addEventListener('DOMContentLoaded', evaluateBlobDataOverlay, { once: true });
-    const blobObserver = new MutationObserver(evaluateBlobDataOverlay);
+    const scheduleBlobEval = () => {
+      if (blobRafId || blobGuardBypassed || (blobOverlayHost && document.contains(blobOverlayHost))) {
+        return;
+      }
+      blobRafId = requestAnimationFrame(() => {
+        blobRafId = 0;
+        evaluateBlobDataOverlay();
+      });
+    };
+    document.addEventListener('DOMContentLoaded', scheduleBlobEval, { once: true });
     if (document.documentElement) {
+      blobObserver = new MutationObserver(scheduleBlobEval);
       blobObserver.observe(document.documentElement, { childList: true, subtree: true });
     }
   }
@@ -1267,14 +1427,13 @@
     if (!protectionState.linkSwapGuard || isCurrentSiteAllowlisted()) return;
     const anchor = event.target?.closest?.('a[href]');
     if (!anchor) return;
+    if (event.type === 'mouseover' && anchor === lastRecordedAnchor) return;
+    lastRecordedAnchor = anchor;
     const root = getAnchorRootDomain(anchor);
     if (root) anchorInitialRoots.set(anchor, root);
   }
 
-  document.addEventListener('pointerenter', recordAnchorOrigin, true);
-  document.addEventListener('mousedown', recordAnchorOrigin, true);
-
-  document.addEventListener('click', (event) => {
+  function handleLinkSwapClick(event) {
     if (!protectionState.linkSwapGuard || isCurrentSiteAllowlisted()) return;
     const anchor = event.target?.closest?.('a[href]');
     if (!anchor) return;
@@ -1332,7 +1491,73 @@
         }
       ]
     });
-  }, true);
+  }
+
+  function syncGuardListeners() {
+    const active = !cachedIsAllowlisted;
+
+    const wantCopy = active && protectionState.clipboardCopyGuard;
+    if (wantCopy !== guardListenerState.copy) {
+      guardListenerState.copy = wantCopy;
+      if (wantCopy) {
+        document.addEventListener('copy', handleCopyCapture, true);
+        window.addEventListener('copy', handleCopyBubble, false);
+      } else {
+        document.removeEventListener('copy', handleCopyCapture, true);
+        window.removeEventListener('copy', handleCopyBubble, false);
+        pendingCopy = null;
+      }
+    }
+
+    const wantForm = active && protectionState.crossOriginFormGuard;
+    if (wantForm !== guardListenerState.form) {
+      guardListenerState.form = wantForm;
+      if (wantForm) {
+        document.addEventListener('click', handleFormClickCapture, true);
+        document.addEventListener('submit', handleFormSubmitCapture, true);
+      } else {
+        document.removeEventListener('click', handleFormClickCapture, true);
+        document.removeEventListener('submit', handleFormSubmitCapture, true);
+        lastSubmitter = null;
+      }
+    }
+
+    const wantPaste = active && protectionState.secretPasteGuard;
+    if (wantPaste !== guardListenerState.paste) {
+      guardListenerState.paste = wantPaste;
+      if (wantPaste) {
+        document.addEventListener('paste', handlePasteCapture, true);
+      } else {
+        document.removeEventListener('paste', handlePasteCapture, true);
+      }
+    }
+
+    const wantFullscreen = active && protectionState.fullscreenLoginGuard;
+    if (wantFullscreen !== guardListenerState.fullscreen) {
+      guardListenerState.fullscreen = wantFullscreen;
+      if (wantFullscreen) {
+        document.addEventListener('fullscreenchange', handleFullscreenChange);
+      } else {
+        document.removeEventListener('fullscreenchange', handleFullscreenChange);
+        removeFullscreenBanner();
+      }
+    }
+
+    const wantLinkSwap = active && protectionState.linkSwapGuard;
+    if (wantLinkSwap !== guardListenerState.linkSwap) {
+      guardListenerState.linkSwap = wantLinkSwap;
+      if (wantLinkSwap) {
+        document.addEventListener('mouseover', recordAnchorOrigin, false);
+        document.addEventListener('mousedown', recordAnchorOrigin, true);
+        document.addEventListener('click', handleLinkSwapClick, true);
+      } else {
+        document.removeEventListener('mouseover', recordAnchorOrigin, false);
+        document.removeEventListener('mousedown', recordAnchorOrigin, true);
+        document.removeEventListener('click', handleLinkSwapClick, true);
+        lastRecordedAnchor = null;
+      }
+    }
+  }
 
   // --- Guard #6: Background-Tab Redirect Alert Listener ---
   chrome.runtime.onMessage.addListener((message) => {
@@ -1343,7 +1568,14 @@
       titleText: 'Background Tab Redirected',
       summaryText: `This tab was navigated from ${message.fromOrigin || 'another site'} to ${location.hostname} while inactive. Verify this is not a spoofed login page.`,
       leaveLabel: 'Go Back',
-      onLeave: leaveCurrentPageSafely
+      onLeave: leaveCurrentPageSafely,
+      onDismiss: () => {
+        bgRedirectBannerHost = null;
+      }
     });
   });
+
+  syncGuardListeners();
+  syncSessionSeed();
+  loadInitialState();
 })();

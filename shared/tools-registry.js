@@ -802,9 +802,10 @@ export function setThemeToggleContent(button, theme, showLabel = false) {
  * Initializes and syncs dark/light/system theme and primary color across pages.
  */
 export async function initThemeController(toggleButton, onUpdate) {
-  const state = await getState();
-  let currentTheme = applyTheme(state.theme, state.primaryColor);
-  let currentPrimaryColor = state.primaryColor || '';
+  const stored = await chrome.storage.local.get(['theme', 'primaryColor']);
+  const rawTheme = THEME_MODES.includes(stored?.theme) ? stored.theme : DEFAULT_STATE.theme;
+  let currentPrimaryColor = normalizeHexColor(stored?.primaryColor);
+  let currentTheme = applyTheme(rawTheme, currentPrimaryColor);
   if (onUpdate) onUpdate(currentTheme, currentPrimaryColor);
 
   const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');

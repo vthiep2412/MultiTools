@@ -70,13 +70,27 @@ function getAlignmentPositions(ver, size) {
   return positions;
 }
 
-function gfMultiply(x, y) {
-  let z = 0;
-  for (let i = 7; i >= 0; i -= 1) {
-    z = (z << 1) ^ ((z >>> 7) * 0x11d);
-    z ^= ((y >>> i) & 1) * x;
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+
+(() => {
+  let val = 1;
+  for (let i = 0; i < 255; i += 1) {
+    GF_EXP[i] = val;
+    GF_EXP[i + 255] = val;
+    GF_LOG[val] = i;
+    val <<= 1;
+    if (val & 0x100) {
+      val ^= 0x11d;
+    }
   }
-  return z;
+  GF_EXP[510] = GF_EXP[0];
+  GF_EXP[511] = GF_EXP[1];
+})();
+
+function gfMultiply(x, y) {
+  if (x === 0 || y === 0) return 0;
+  return GF_EXP[GF_LOG[x] + GF_LOG[y]];
 }
 
 function computeRsDivisor(degree) {
@@ -96,15 +110,16 @@ function computeRsDivisor(degree) {
 }
 
 function computeRsRemainder(data, divisor) {
-  const result = new Array(divisor.length).fill(0);
+  const len = divisor.length;
+  const result = new Uint8Array(len);
   for (const b of data) {
-    const factor = b ^ result.shift();
-    result.push(0);
-    for (let i = 0; i < divisor.length; i += 1) {
-      result[i] ^= gfMultiply(divisor[i], factor);
+    const factor = b ^ result[0];
+    for (let i = 0; i < len - 1; i += 1) {
+      result[i] = result[i + 1] ^ gfMultiply(divisor[i], factor);
     }
+    result[len - 1] = gfMultiply(divisor[len - 1], factor);
   }
-  return result;
+  return Array.from(result);
 }
 
 function addEccAndInterleave(dataBytes, ver, ecc) {
@@ -165,8 +180,13 @@ function finderPenaltyAddHistory(runLength, history, size) {
   if (history[0] === 0) {
     runLength += size;
   }
-  history.pop();
-  history.unshift(runLength);
+  history[6] = history[5];
+  history[5] = history[4];
+  history[4] = history[3];
+  history[3] = history[2];
+  history[2] = history[1];
+  history[1] = history[0];
+  history[0] = runLength;
 }
 
 function finderPenaltyCountPatterns(history) {

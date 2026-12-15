@@ -223,6 +223,7 @@ export async function createTabCleanerCard() {
     busy = true;
     closeDupBtn.disabled = true;
     freezeIdleBtn.disabled = true;
+    let nextSummary = null;
     try {
       let handled = false;
       try {
@@ -231,6 +232,9 @@ export async function createTabCleanerCard() {
           windowId: currentWindowId
         });
         handled = Boolean(res?.ok);
+        if (handled && res.summary) {
+          nextSummary = res.summary;
+        }
       } catch {
         handled = false;
       }
@@ -242,7 +246,11 @@ export async function createTabCleanerCard() {
       }
     } finally {
       busy = false;
-      await refreshSummary();
+      if (nextSummary) {
+        renderSummary(nextSummary);
+      } else {
+        await refreshSummary();
+      }
     }
   });
 
@@ -251,6 +259,7 @@ export async function createTabCleanerCard() {
     busy = true;
     closeDupBtn.disabled = true;
     freezeIdleBtn.disabled = true;
+    let nextSummary = null;
     try {
       let handled = false;
       try {
@@ -259,6 +268,9 @@ export async function createTabCleanerCard() {
           windowId: currentWindowId
         });
         handled = Boolean(res?.ok);
+        if (handled && res.summary) {
+          nextSummary = res.summary;
+        }
       } catch {
         handled = false;
       }
@@ -272,13 +284,40 @@ export async function createTabCleanerCard() {
       }
     } finally {
       busy = false;
-      await refreshSummary();
+      if (nextSummary) {
+        renderSummary(nextSummary);
+      } else {
+        await refreshSummary();
+      }
     }
   });
 
-  chrome.tabs.onCreated.addListener(scheduleRefresh);
-  chrome.tabs.onRemoved.addListener(scheduleRefresh);
-  chrome.tabs.onUpdated.addListener(scheduleRefresh);
+  const onTabCreated = (tab) => {
+    if (currentWindowId !== null && tab?.windowId !== currentWindowId) return;
+    scheduleRefresh();
+  };
+
+  const onTabRemoved = (_tabId, removeInfo) => {
+    if (currentWindowId !== null && removeInfo?.windowId !== currentWindowId) return;
+    scheduleRefresh();
+  };
+
+  const onTabUpdated = (_tabId, changeInfo, tab) => {
+    if (currentWindowId !== null && tab?.windowId !== currentWindowId) return;
+    if (
+      changeInfo.url !== undefined ||
+      changeInfo.pinned !== undefined ||
+      changeInfo.audible !== undefined ||
+      changeInfo.discarded !== undefined ||
+      changeInfo.status === 'complete'
+    ) {
+      scheduleRefresh();
+    }
+  };
+
+  chrome.tabs.onCreated.addListener(onTabCreated);
+  chrome.tabs.onRemoved.addListener(onTabRemoved);
+  chrome.tabs.onUpdated.addListener(onTabUpdated);
 
   await refreshSummary();
 
@@ -286,9 +325,9 @@ export async function createTabCleanerCard() {
     card,
     cleanup: () => {
       clearTimeout(refreshTimer);
-      chrome.tabs.onCreated.removeListener(scheduleRefresh);
-      chrome.tabs.onRemoved.removeListener(scheduleRefresh);
-      chrome.tabs.onUpdated.removeListener(scheduleRefresh);
+      chrome.tabs.onCreated.removeListener(onTabCreated);
+      chrome.tabs.onRemoved.removeListener(onTabRemoved);
+      chrome.tabs.onUpdated.removeListener(onTabUpdated);
     }
   };
 }

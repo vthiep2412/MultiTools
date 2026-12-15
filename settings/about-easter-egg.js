@@ -169,11 +169,11 @@ export function initAboutEasterEgg({ iconBtn, aboutTab }) {
     const rect = iconBtn.getBoundingClientRect();
     const destX = rect.left + rect.width / 2;
     const destY = rect.top + rect.height / 2;
+    const dx = destX - entry.originX;
+    const dy = destY - entry.originY;
 
     btn.classList.add('is-returning');
-    btn.style.left = `${destX}px`;
-    btn.style.top = `${destY}px`;
-    btn.style.transform = 'translate(-50%, -50%) rotate(0deg) scale(1)';
+    btn.style.transform = `translate3d(calc(-50% + ${dx}px), calc(-50% + ${dy}px), 0) rotate(0deg) scale(1)`;
 
     let settled = false;
     const done = () => {
@@ -247,19 +247,19 @@ export function initAboutEasterEgg({ iconBtn, aboutTab }) {
       btn.setAttribute('aria-label', spec.label);
       btn.style.left = `${originX}px`;
       btn.style.top = `${originY}px`;
-      btn.style.transform = 'translate(-50%, -50%) rotate(0deg) scale(1)';
+      btn.style.transform = 'translate3d(-50%, -50%, 0) rotate(0deg) scale(1)';
       btn.appendChild(createToolSvg(spec));
 
       btn.addEventListener('click', () => returnPiece(spec.id, false));
       document.body.appendChild(btn);
-      activePieces.set(spec.id, { btn, returning: false });
+      activePieces.set(spec.id, { btn, returning: false, originX, originY });
 
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           const target = targets[idx];
-          btn.style.left = `${target.x}px`;
-          btn.style.top = `${target.y}px`;
-          btn.style.transform = `translate(-50%, -50%) rotate(${target.rot}deg) scale(1.22)`;
+          const dx = target.x - originX;
+          const dy = target.y - originY;
+          btn.style.transform = `translate3d(calc(-50% + ${dx}px), calc(-50% + ${dy}px), 0) rotate(${target.rot}deg) scale(1.22)`;
         });
       });
     });

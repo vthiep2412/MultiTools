@@ -197,6 +197,16 @@ button.state-pill:hover {
   }
 }
 
+.tool-card[data-preview="true"] .eq-bars span {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bars span {
+    animation: none;
+  }
+}
+
 .audio-editor {
   display: flex;
   flex-direction: column;

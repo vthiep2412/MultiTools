@@ -18,10 +18,27 @@
     '*, *::before, *::after { -webkit-user-select: text !important; user-select: text !important; -webkit-touch-callout: default !important; }';
 
   let active = false;
+  let listenersAttached = false;
   let styleEl = null;
   let mountQueued = false;
 
   const COPY_GUARD_SYM = Symbol.for('r8c.cg');
+
+  function attachListeners() {
+    if (listenersAttached) return;
+    listenersAttached = true;
+    for (const type of UNLOCKED_EVENTS) {
+      window.addEventListener(type, handleUnlockedEvent, LISTENER_OPTS);
+    }
+  }
+
+  function detachListeners() {
+    if (!listenersAttached) return;
+    listenersAttached = false;
+    for (const type of UNLOCKED_EVENTS) {
+      window.removeEventListener(type, handleUnlockedEvent, LISTENER_OPTS);
+    }
+  }
 
   function handleUnlockedEvent(event) {
     if (!active) return;
@@ -80,25 +97,17 @@
     active = enabled;
 
     if (enabled) {
+      attachListeners();
       mountStyle();
     } else {
+      detachListeners();
       unmountStyle();
     }
   }
 
-  // Register synchronously once at document_start so listener order stays ahead of page scripts.
-  for (const type of UNLOCKED_EVENTS) {
-    window.addEventListener(type, handleUnlockedEvent, LISTENER_OPTS);
-  }
-  setEnabled(true);
-
   if (typeof chrome !== 'undefined' && chrome.storage?.local) {
     chrome.storage.local.get('qol', (res) => {
-      if (res?.qol && !res.qol.forceAllowCopy) {
-        setEnabled(false);
-      } else {
-        setEnabled(true);
-      }
+      setEnabled(Boolean(res?.qol?.forceAllowCopy));
     });
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -106,5 +115,7 @@
         setEnabled(Boolean(changes.qol.newValue?.forceAllowCopy));
       }
     });
+  } else {
+    setEnabled(true);
   }
 })();

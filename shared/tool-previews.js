@@ -188,6 +188,9 @@ function createBingAutomatePreview(state) {
   return card;
 }
 
+const PREVIEW_QR_URL = 'https://github.com/vthiep2412/MultiTools';
+let cachedPreviewQrMatrix = null;
+
 function createQrSharePreview() {
   const card = el('section', 'tool-card');
 
@@ -198,16 +201,18 @@ function createQrSharePreview() {
   resetBtn.type = 'button';
   header.append(left, resetBtn);
 
-  const sampleUrl = 'https://github.com/vthiep2412/MultiTools';
   const input = el('input', 'qr-share-url-input');
   input.type = 'text';
-  input.value = sampleUrl;
+  input.value = PREVIEW_QR_URL;
   input.readOnly = true;
   input.tabIndex = -1;
 
   const body = el('div', 'qr-share-body');
   const qrFrame = el('div', 'qr-share-frame');
-  const matrix = encodeQrMatrix(sampleUrl, 'M');
+  if (!cachedPreviewQrMatrix) {
+    cachedPreviewQrMatrix = encodeQrMatrix(PREVIEW_QR_URL, 'M');
+  }
+  const matrix = cachedPreviewQrMatrix;
   qrFrame.appendChild(createQrSvgElement(matrix, 2));
 
   const side = el('div', 'qr-share-side');

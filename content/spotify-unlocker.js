@@ -36,12 +36,14 @@
 
   const state = {
     enabled: true,
-    observers: new Set(),
+    cleaners: new Map(),
     docs: new Set(),
     styles: new Set(),
     hiddenEls: new Map(),
     pipHooked: false
   };
+
+  const UPSELL_TEXT = 'You discovered a Premium feature';
 
   const injectStyles = (doc) => {
     if (!doc || !state.enabled) return;
@@ -61,6 +63,15 @@
     state.styles.add(style);
   };
 
+  const pruneHiddenEls = () => {
+    if (state.hiddenEls.size <= 32) return;
+    for (const el of state.hiddenEls.keys()) {
+      if (!el.isConnected) {
+        state.hiddenEls.delete(el);
+      }
+    }
+  };
+
   const hideElement = (el) => {
     if (!el || state.hiddenEls.has(el)) return;
     state.hiddenEls.set(el, {
@@ -68,53 +79,113 @@
       priority: el.style.getPropertyPriority('display')
     });
     el.style.setProperty('display', 'none', 'important');
+    pruneHiddenEls();
   };
 
-  const hideByClass = (doc) => {
-    if (!doc || !state.enabled) return;
-    const elements = doc.querySelectorAll('._MzIqkUqvXnFzs6PC5GL');
-    for (const el of elements) {
-      hideElement(el);
+  const checkUpsellSpan = (span) => {
+    if (span?.textContent && span.textContent.includes(UPSELL_TEXT)) {
+      const target = span.parentElement && span.parentElement.parentElement;
+      if (target) hideElement(target);
     }
   };
 
-  const hideUpsellByText = (doc) => {
-    if (!doc || !state.enabled) return;
-    const spans = doc.querySelectorAll('span');
-    for (const span of spans) {
-      if (span.textContent && span.textContent.includes('You discovered a Premium feature')) {
-        const target = span.parentElement && span.parentElement.parentElement;
-        if (target) hideElement(target);
+  const hideUpsellInRoot = (root) => {
+    if (!root || !state.enabled) return;
+    if (root.nodeType === 1 && root.tagName === 'SPAN') {
+      checkUpsellSpan(root);
+      return;
+    }
+    if (typeof root.querySelectorAll === 'function') {
+      const spans = root.querySelectorAll('span');
+      for (const span of spans) {
+        checkUpsellSpan(span);
       }
     }
   };
 
   const applyRemover = (doc) => {
-    if (!state.enabled) return;
+    if (!state.enabled || !doc) return;
     injectStyles(doc);
-    hideByClass(doc);
-    hideUpsellByText(doc);
+    hideUpsellInRoot(doc);
+  };
+
+  const disconnectDocCleaner = (doc) => {
+    const cleaner = state.cleaners.get(doc);
+    if (!cleaner) return;
+    cleaner.observer.disconnect();
+    if (cleaner.rafId) {
+      const win = doc.defaultView || window;
+      win.cancelAnimationFrame(cleaner.rafId);
+    }
+    cleaner.pendingRoots.clear();
+    state.cleaners.delete(doc);
+  };
+
+  const disconnectAllCleaners = () => {
+    for (const doc of Array.from(state.cleaners.keys())) {
+      disconnectDocCleaner(doc);
+    }
   };
 
   const setupCleaner = (doc) => {
     if (!doc || !state.enabled) return;
     state.docs.add(doc);
+    disconnectDocCleaner(doc);
 
     const start = () => {
       if (!state.enabled) return;
       setTimeout(() => {
         if (!state.enabled) return;
+        disconnectDocCleaner(doc);
         applyRemover(doc);
 
-        const observer = new MutationObserver(() => {
-          applyRemover(doc);
+        const targetNode = doc.documentElement || doc;
+        if (!targetNode) return;
+
+        const cleaner = {
+          observer: null,
+          pendingRoots: new Set(),
+          rafId: 0
+        };
+
+        const flushAddedNodes = () => {
+          cleaner.rafId = 0;
+          if (!state.enabled) {
+            cleaner.pendingRoots.clear();
+            return;
+          }
+          const roots = Array.from(cleaner.pendingRoots);
+          cleaner.pendingRoots.clear();
+          injectStyles(doc);
+          for (const root of roots) {
+            if (root.isConnected) {
+              hideUpsellInRoot(root);
+            }
+          }
+        };
+
+        const scheduleFlush = () => {
+          if (cleaner.rafId || !state.enabled) return;
+          const win = doc.defaultView || window;
+          cleaner.rafId = win.requestAnimationFrame(flushAddedNodes);
+        };
+
+        cleaner.observer = new MutationObserver((mutations) => {
+          if (!state.enabled) return;
+          for (const mutation of mutations) {
+            for (const node of mutation.addedNodes) {
+              if (node.nodeType === 1) {
+                cleaner.pendingRoots.add(node);
+              }
+            }
+          }
+          if (cleaner.pendingRoots.size > 0) {
+            scheduleFlush();
+          }
         });
 
-        const targetNode = doc.documentElement || doc;
-        if (targetNode) {
-          observer.observe(targetNode, { childList: true, subtree: true });
-          state.observers.add(observer);
-        }
+        cleaner.observer.observe(targetNode, { childList: true, subtree: true });
+        state.cleaners.set(doc, cleaner);
       }, 100);
     };
 
@@ -136,6 +207,10 @@
       }
 
       for (const [el, prev] of state.hiddenEls) {
+        if (!el.isConnected) {
+          state.hiddenEls.delete(el);
+          continue;
+        }
         if (el.ownerDocument !== doc) continue;
         if (prev.display) {
           el.style.setProperty('display', prev.display, prev.priority);
@@ -186,10 +261,7 @@
   const controller = {
     enable() {
       state.enabled = true;
-      for (const observer of state.observers) {
-        observer.disconnect();
-      }
-      state.observers.clear();
+      disconnectAllCleaners();
 
       setupCleaner(document);
       hookPip();
@@ -199,10 +271,7 @@
     },
     disable() {
       state.enabled = false;
-      for (const observer of state.observers) {
-        observer.disconnect();
-      }
-      state.observers.clear();
+      disconnectAllCleaners();
 
       for (const doc of state.docs) {
         restoreDoc(doc);
@@ -211,6 +280,7 @@
       if (window.documentPictureInPicture?.window?.document) {
         restoreDoc(window.documentPictureInPicture.window.document);
       }
+      state.hiddenEls.clear();
     }
   };
 

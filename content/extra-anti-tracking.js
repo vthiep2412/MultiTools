@@ -85,7 +85,6 @@
 
   for (const evt of blockedEvents) {
     targetWin.addEventListener(evt, stopEvent, true);
-    targetDoc.addEventListener(evt, stopEvent, true);
   }
 
   // 5. Neutralize inline event setters
@@ -131,7 +130,7 @@
   targetWin.setInterval = maskNative(
     ({
       setInterval(fn, delay, ...args) {
-        const fnStr = typeof fn === 'function' ? fn.toString() : String(fn);
+        const fnStr = typeof fn === 'function' ? nativeToString.call(fn) : String(fn);
         if (fnStr.includes('debugger')) {
           return -1;
         }

@@ -1,5 +1,6 @@
 import {
   FINGERPRINT_OPTION_META,
+  NON_SETTINGS_STORAGE_KEYS,
   getExtensionVersion,
   getState,
   normalizeDomainEntry,
@@ -46,15 +47,96 @@ const MENU_FREEZE_THIS = 'freeze-this-tab';
 const MENU_SAVE_IMAGE_AS_PNG = 'save-image-as-png';
 const UPDATE_NOTIFICATION_ID = 'multitools-update-available';
 
+const DEBUG_FROZEN_TABS_KEY = 'debugFrozenTabIds';
+
 let offscreenCreating = null;
+let offscreenKnownOpen = null;
 let qolSyncQueue = Promise.resolve();
 let protectionSyncQueue = Promise.resolve();
 let bingSyncQueue = Promise.resolve();
 let sessionAudioQueue = Promise.resolve();
 let updateCheckInFlight = null;
 let badgeUpdateSeq = 0;
+let badgeDebounceTimer = null;
+
+let cachedState = null;
+let stateLoadPromise = null;
+
+let cachedTabVolumes = null;
+let tabVolumesLoadPromise = null;
+let tabVolumesWriteTimer = null;
+let tabVolumesDirty = false;
+
+let cachedSoloState = null;
+let soloStateLoaded = false;
+let soloStateLoadPromise = null;
+
+let cachedBingRunning = null;
+let bingRunningLoadPromise = null;
+let cachedBingTabs = null;
+let bingTabsLoadPromise = null;
+
+let debugFrozenLoaded = false;
+let debugFrozenLoadPromise = null;
+
 const tabVolumeQueues = new Map();
+const tabMutedCache = new Map();
 const debugFrozenTabs = new Set();
+
+async function getCachedState() {
+  if (cachedState) return cachedState;
+  if (!stateLoadPromise) {
+    stateLoadPromise = getState()
+      .then((state) => {
+        cachedState = state;
+        return state;
+      })
+      .finally(() => {
+        stateLoadPromise = null;
+      });
+  }
+  return stateLoadPromise;
+}
+
+async function saveCachedState(partial) {
+  const saved = await saveState(partial);
+  cachedState = saved;
+  return saved;
+}
+
+function invalidateCachedState() {
+  cachedState = null;
+  stateLoadPromise = null;
+}
+
+async function ensureDebugFrozenTabsLoaded() {
+  if (debugFrozenLoaded) return debugFrozenTabs;
+  if (!debugFrozenLoadPromise) {
+    debugFrozenLoadPromise = chrome.storage.session
+      .get(DEBUG_FROZEN_TABS_KEY)
+      .then((data) => {
+        const ids = Array.isArray(data?.[DEBUG_FROZEN_TABS_KEY]) ? data[DEBUG_FROZEN_TABS_KEY] : [];
+        for (const id of ids) {
+          if (typeof id === 'number') {
+            debugFrozenTabs.add(id);
+          }
+        }
+        debugFrozenLoaded = true;
+        return debugFrozenTabs;
+      })
+      .finally(() => {
+        debugFrozenLoadPromise = null;
+      });
+  }
+  return debugFrozenLoadPromise;
+}
+
+async function persistDebugFrozenTabs() {
+  debugFrozenLoaded = true;
+  await chrome.storage.session
+    .set({ [DEBUG_FROZEN_TABS_KEY]: Array.from(debugFrozenTabs) })
+    .catch(() => {});
+}
 
 function enqueueTabVolume(tabId, task) {
   const prev = tabVolumeQueues.get(tabId) || Promise.resolve();
@@ -96,11 +178,13 @@ function isAlteredAudio(config) {
 }
 
 async function hasOffscreenDocument() {
+  if (offscreenKnownOpen !== null) return offscreenKnownOpen;
   const contexts = await chrome.runtime.getContexts({
     contextTypes: ['OFFSCREEN_DOCUMENT'],
     documentUrls: [chrome.runtime.getURL(OFFSCREEN_PATH)]
   });
-  return contexts.length > 0;
+  offscreenKnownOpen = contexts.length > 0;
+  return offscreenKnownOpen;
 }
 
 async function ensureOffscreenDocument() {
@@ -118,70 +202,154 @@ async function ensureOffscreenDocument() {
 
   try {
     await offscreenCreating;
+    offscreenKnownOpen = true;
   } finally {
     offscreenCreating = null;
   }
 }
 
 async function getTabVolumesMap() {
-  const data = await chrome.storage.session.get('tabVolumes');
-  const rawMap = data.tabVolumes && typeof data.tabVolumes === 'object' ? data.tabVolumes : {};
-  const normalized = {};
-  for (const [tabId, entry] of Object.entries(rawMap)) {
-    const cfg = normalizeAudioConfig(entry);
-    if (isAlteredAudio(cfg)) {
-      normalized[tabId] = cfg;
-    }
+  if (cachedTabVolumes) return { ...cachedTabVolumes };
+  if (!tabVolumesLoadPromise) {
+    tabVolumesLoadPromise = chrome.storage.session
+      .get('tabVolumes')
+      .then((data) => {
+        const rawMap =
+          data.tabVolumes && typeof data.tabVolumes === 'object' ? data.tabVolumes : {};
+        const normalized = {};
+        for (const [tabId, entry] of Object.entries(rawMap)) {
+          const cfg = normalizeAudioConfig(entry);
+          if (isAlteredAudio(cfg)) {
+            normalized[tabId] = cfg;
+          }
+        }
+        cachedTabVolumes = normalized;
+        return normalized;
+      })
+      .finally(() => {
+        tabVolumesLoadPromise = null;
+      });
   }
-  return normalized;
+  const resolved = await tabVolumesLoadPromise;
+  return { ...resolved };
 }
 
-async function setStoredTabAudio(tabId, config) {
-  const next = normalizeAudioConfig(config);
-  return enqueueSessionAudio(async () => {
-    const map = await getTabVolumesMap();
-    if (isAlteredAudio(next)) {
-      map[String(tabId)] = next;
-    } else {
-      delete map[String(tabId)];
-    }
-    await chrome.storage.session.set({ tabVolumes: map });
-    return map;
+async function flushPendingTabVolumesWrite() {
+  if (tabVolumesWriteTimer !== null) {
+    clearTimeout(tabVolumesWriteTimer);
+    tabVolumesWriteTimer = null;
+  }
+  if (!tabVolumesDirty || !cachedTabVolumes) return;
+  tabVolumesDirty = false;
+  const snapshot = { ...cachedTabVolumes };
+  await enqueueSessionAudio(async () => {
+    await chrome.storage.session.set({ tabVolumes: snapshot });
   });
+}
+
+function scheduleTabVolumesPersist() {
+  tabVolumesDirty = true;
+  if (tabVolumesWriteTimer !== null) {
+    clearTimeout(tabVolumesWriteTimer);
+  }
+  tabVolumesWriteTimer = setTimeout(() => {
+    tabVolumesWriteTimer = null;
+    flushPendingTabVolumesWrite().catch(() => {});
+  }, 120);
+}
+
+async function setStoredTabAudio(tabId, config, { debounce = false } = {}) {
+  const next = normalizeAudioConfig(config);
+  const map = await getTabVolumesMap();
+  if (isAlteredAudio(next)) {
+    map[String(tabId)] = next;
+  } else {
+    delete map[String(tabId)];
+  }
+  cachedTabVolumes = map;
+
+  if (debounce) {
+    scheduleTabVolumesPersist();
+    return { ...map };
+  }
+
+  tabVolumesDirty = false;
+  if (tabVolumesWriteTimer !== null) {
+    clearTimeout(tabVolumesWriteTimer);
+    tabVolumesWriteTimer = null;
+  }
+  const snapshot = { ...map };
+  await enqueueSessionAudio(async () => {
+    await chrome.storage.session.set({ tabVolumes: snapshot });
+  });
+  return { ...map };
 }
 
 async function clearStoredTabAudio(tabId) {
-  return enqueueSessionAudio(async () => {
-    const map = await getTabVolumesMap();
-    if (String(tabId) in map) {
-      delete map[String(tabId)];
-      await chrome.storage.session.set({ tabVolumes: map });
-    }
+  const map = await getTabVolumesMap();
+  const key = String(tabId);
+  if (!(key in map)) {
+    await flushPendingTabVolumesWrite();
     return map;
+  }
+  delete map[key];
+  cachedTabVolumes = map;
+  tabVolumesDirty = false;
+  if (tabVolumesWriteTimer !== null) {
+    clearTimeout(tabVolumesWriteTimer);
+    tabVolumesWriteTimer = null;
+  }
+  const snapshot = { ...map };
+  await enqueueSessionAudio(async () => {
+    await chrome.storage.session.set({ tabVolumes: snapshot });
   });
+  return { ...map };
 }
 
 async function getSoloState() {
-  const data = await chrome.storage.session.get('soloState');
-  const raw = data.soloState;
-  if (!raw || typeof raw !== 'object' || typeof raw.ownerTabId !== 'number') {
-    return null;
+  if (soloStateLoaded) {
+    return cachedSoloState ? { ...cachedSoloState, mutedTabIds: [...cachedSoloState.mutedTabIds] } : null;
   }
-  return {
-    ownerTabId: raw.ownerTabId,
-    windowId: typeof raw.windowId === 'number' ? raw.windowId : null,
-    mutedTabIds: Array.isArray(raw.mutedTabIds)
-      ? raw.mutedTabIds.filter((id) => typeof id === 'number')
-      : []
-  };
+  if (!soloStateLoadPromise) {
+    soloStateLoadPromise = chrome.storage.session
+      .get('soloState')
+      .then((data) => {
+        const raw = data.soloState;
+        if (!raw || typeof raw !== 'object' || typeof raw.ownerTabId !== 'number') {
+          cachedSoloState = null;
+        } else {
+          cachedSoloState = {
+            ownerTabId: raw.ownerTabId,
+            windowId: typeof raw.windowId === 'number' ? raw.windowId : null,
+            mutedTabIds: Array.isArray(raw.mutedTabIds)
+              ? raw.mutedTabIds.filter((id) => typeof id === 'number')
+              : []
+          };
+        }
+        soloStateLoaded = true;
+        return cachedSoloState;
+      })
+      .finally(() => {
+        soloStateLoadPromise = null;
+      });
+  }
+  const resolved = await soloStateLoadPromise;
+  return resolved ? { ...resolved, mutedTabIds: [...resolved.mutedTabIds] } : null;
 }
 
 async function setSoloState(state) {
+  soloStateLoaded = true;
   if (!state) {
+    cachedSoloState = null;
     await chrome.storage.session.remove('soloState');
     return null;
   }
-  await chrome.storage.session.set({ soloState: state });
+  cachedSoloState = {
+    ownerTabId: state.ownerTabId,
+    windowId: typeof state.windowId === 'number' ? state.windowId : null,
+    mutedTabIds: Array.isArray(state.mutedTabIds) ? [...state.mutedTabIds] : []
+  };
+  await chrome.storage.session.set({ soloState: cachedSoloState });
   return state;
 }
 
@@ -193,8 +361,15 @@ async function syncCapturedTabGain(tabId, explicitMuted) {
 
   let isMuted = explicitMuted;
   if (typeof isMuted !== 'boolean') {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    isMuted = Boolean(tab?.mutedInfo?.muted);
+    if (tabMutedCache.has(tabId)) {
+      isMuted = tabMutedCache.get(tabId);
+    } else {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      isMuted = Boolean(tab?.mutedInfo?.muted);
+      tabMutedCache.set(tabId, isMuted);
+    }
+  } else {
+    tabMutedCache.set(tabId, isMuted);
   }
 
   await chrome.runtime
@@ -205,14 +380,17 @@ async function syncCapturedTabGain(tabId, explicitMuted) {
       volume: isMuted ? 0 : cfg.volume,
       mono: cfg.mono
     })
-    .catch(() => {});
+    .catch(() => {
+      offscreenKnownOpen = false;
+    });
 }
 
 async function setChromeTabMuted(tabId, muted) {
   const updatedTab = await chrome.tabs.update(tabId, { muted: Boolean(muted) });
   const actualMuted = Boolean(updatedTab?.mutedInfo?.muted);
+  tabMutedCache.set(tabId, actualMuted);
   await enqueueTabVolume(tabId, () => syncCapturedTabGain(tabId, actualMuted));
-  updateActionBadge();
+  scheduleActionBadgeUpdate();
   return actualMuted;
 }
 
@@ -232,16 +410,17 @@ async function stopOffscreenCapture(tabId) {
     });
     if (res?.ok && res.remaining === 0) {
       await chrome.offscreen.closeDocument();
+      offscreenKnownOpen = false;
     }
   } catch {
-    // Offscreen document may already be closed.
+    offscreenKnownOpen = false;
   }
 }
 
 async function stopTabAudio(tabId) {
   await clearStoredTabAudio(tabId);
   await stopOffscreenCapture(tabId);
-  updateActionBadge();
+  scheduleActionBadgeUpdate();
 }
 
 async function setTabAudio(tabId, partialConfig) {
@@ -261,21 +440,34 @@ async function setTabAudio(tabId, partialConfig) {
       return { ok: true, volume: 100, mono: false, altered: false };
     }
 
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    const effectiveVolume = tab?.mutedInfo?.muted ? 0 : next.volume;
+    const alreadyCaptured = Boolean(currentMap[String(tabId)]);
+    let isMuted;
+    if (alreadyCaptured && tabMutedCache.has(tabId)) {
+      isMuted = tabMutedCache.get(tabId);
+    } else {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      isMuted = Boolean(tab?.mutedInfo?.muted);
+      tabMutedCache.set(tabId, isMuted);
+    }
+    const effectiveVolume = isMuted ? 0 : next.volume;
 
     if (await hasOffscreenDocument()) {
-      const updateRes = await chrome.runtime.sendMessage({
-        target: 'offscreen',
-        type: 'UPDATE_VOLUME',
-        tabId,
-        volume: effectiveVolume,
-        mono: next.mono
-      });
+      const updateRes = await chrome.runtime
+        .sendMessage({
+          target: 'offscreen',
+          type: 'UPDATE_VOLUME',
+          tabId,
+          volume: effectiveVolume,
+          mono: next.mono
+        })
+        .catch(() => {
+          offscreenKnownOpen = false;
+          return null;
+        });
 
       if (updateRes?.ok && updateRes.hasStream) {
-        await setStoredTabAudio(tabId, next);
-        updateActionBadge();
+        await setStoredTabAudio(tabId, next, { debounce: true });
+        scheduleActionBadgeUpdate();
         return { ok: true, volume: next.volume, mono: next.mono, altered: true };
       }
     }
@@ -313,8 +505,8 @@ async function setTabAudio(tabId, partialConfig) {
       };
     }
 
-    await setStoredTabAudio(tabId, next);
-    updateActionBadge();
+    await setStoredTabAudio(tabId, next, { debounce: false });
+    scheduleActionBadgeUpdate();
     return { ok: true, volume: next.volume, mono: next.mono, altered: true };
   });
 }
@@ -403,7 +595,8 @@ async function resetAllTabsAudio(windowId) {
     await setSoloState(null);
   }
 
-  updateActionBadge();
+  await flushPendingTabVolumesWrite();
+  scheduleActionBadgeUpdate({ immediate: true });
   return { ok: true };
 }
 
@@ -516,6 +709,36 @@ const DEFAULT_ACTION_ICONS = {
 
 let mutedActionImageDataPromise = null;
 let currentActionIconMuted = null;
+let lastBadgeState = { text: null, color: null };
+
+async function setBadgeVisuals(text, color = null) {
+  if (color && lastBadgeState.color !== color) {
+    await chrome.action.setBadgeBackgroundColor({ color });
+    lastBadgeState.color = color;
+  }
+  if (lastBadgeState.text !== text) {
+    await chrome.action.setBadgeText({ text });
+    lastBadgeState.text = text;
+  }
+}
+
+function scheduleActionBadgeUpdate({ immediate = false } = {}) {
+  if (immediate) {
+    if (badgeDebounceTimer !== null) {
+      clearTimeout(badgeDebounceTimer);
+      badgeDebounceTimer = null;
+    }
+    updateActionBadge();
+    return;
+  }
+  if (badgeDebounceTimer !== null) {
+    clearTimeout(badgeDebounceTimer);
+  }
+  badgeDebounceTimer = setTimeout(() => {
+    badgeDebounceTimer = null;
+    updateActionBadge();
+  }, 80);
+}
 
 async function buildMutedIconForSize(size) {
   const canvas = new OffscreenCanvas(size, size);
@@ -605,12 +828,12 @@ async function setActionMutedIcon(muted) {
 async function updateActionBadge() {
   const seq = ++badgeUpdateSeq;
   try {
-    const [state, map] = await Promise.all([getState(), getTabVolumesMap()]);
+    const [state, map] = await Promise.all([getCachedState(), getTabVolumesMap()]);
     if (seq !== badgeUpdateSeq) return;
 
     if (!state.enabledTools.includes('sound-control')) {
       await setActionMutedIcon(false);
-      await chrome.action.setBadgeText({ text: '' });
+      await setBadgeVisuals('');
       return;
     }
 
@@ -621,18 +844,18 @@ async function updateActionBadge() {
     const activeTab = tabs[0];
     if (!activeTab || typeof activeTab.id !== 'number') {
       await setActionMutedIcon(false);
-      await chrome.action.setBadgeText({ text: '' });
+      await setBadgeVisuals('');
       return;
     }
 
+    const activeMuted = Boolean(activeTab.mutedInfo?.muted);
+    tabMutedCache.set(activeTab.id, activeMuted);
     const activeCfg = map[String(activeTab.id)];
-    const isActiveMuted =
-      Boolean(activeTab.mutedInfo?.muted) || activeCfg?.volume === 0;
+    const isActiveMuted = activeMuted || activeCfg?.volume === 0;
 
     if (isActiveMuted) {
       await setActionMutedIcon(true);
-      await chrome.action.setBadgeBackgroundColor({ color: '#ef5f5f' });
-      await chrome.action.setBadgeText({ text: 'MUTE' });
+      await setBadgeVisuals('MUTE', '#ef5f5f');
       return;
     }
 
@@ -643,8 +866,12 @@ async function updateActionBadge() {
         activeCfg.volume === 100 && activeCfg.mono
           ? 'MONO'
           : String(activeCfg.volume);
-      await chrome.action.setBadgeBackgroundColor({ color: '#4f8cff' });
-      await chrome.action.setBadgeText({ text });
+      await setBadgeVisuals(text, '#4f8cff');
+      return;
+    }
+
+    if (Object.keys(map).length === 0) {
+      await setBadgeVisuals('');
       return;
     }
 
@@ -655,34 +882,30 @@ async function updateActionBadge() {
     ).length;
 
     if (otherAlteredCount > 0) {
-      await chrome.action.setBadgeBackgroundColor({ color: '#64748b' });
-      await chrome.action.setBadgeText({ text: String(otherAlteredCount) });
+      await setBadgeVisuals(String(otherAlteredCount), '#64748b');
     } else {
-      await chrome.action.setBadgeText({ text: '' });
+      await setBadgeVisuals('');
     }
   } catch {
     // Ignore transient window/tab query errors during startup or window close.
   }
 }
 
-async function syncSpotifyUnlocker(enabled) {
-  const existing = await chrome.scripting.getRegisteredContentScripts({
-    ids: [SPOTIFY_SCRIPT_ID]
-  });
+async function syncSpotifyUnlocker(enabled, forceInject = false) {
+  const definition = enabled
+    ? {
+        matches: SPOTIFY_MATCHES,
+        js: ['content/spotify-unlocker.js'],
+        runAt: 'document_start',
+        world: 'MAIN',
+        allFrames: false
+      }
+    : null;
+
+  const { changed } = await replaceDynamicContentScript(SPOTIFY_SCRIPT_ID, definition);
 
   if (enabled) {
-    if (existing.length === 0) {
-      await chrome.scripting.registerContentScripts([
-        {
-          id: SPOTIFY_SCRIPT_ID,
-          matches: SPOTIFY_MATCHES,
-          js: ['content/spotify-unlocker.js'],
-          runAt: 'document_start',
-          world: 'MAIN'
-        }
-      ]);
-    }
-
+    if (!changed && !forceInject) return;
     const tabs = await chrome.tabs.query({ url: SPOTIFY_MATCHES });
     for (const tab of tabs) {
       if (typeof tab.id !== 'number' || tab.discarded) continue;
@@ -699,10 +922,7 @@ async function syncSpotifyUnlocker(enabled) {
     return;
   }
 
-  if (existing.length > 0) {
-    await chrome.scripting.unregisterContentScripts({ ids: [SPOTIFY_SCRIPT_ID] });
-  }
-
+  if (!changed && !forceInject) return;
   const tabs = await chrome.tabs.query({ url: SPOTIFY_MATCHES });
   for (const tab of tabs) {
     if (typeof tab.id !== 'number' || tab.discarded) continue;
@@ -720,7 +940,7 @@ async function syncSpotifyUnlocker(enabled) {
   }
 }
 
-async function syncBlurUnlocker(scriptId, matches, enabled) {
+async function syncBlurUnlocker(scriptId, matches, enabled, forceInject = false) {
   const definition = enabled
     ? {
         matches,
@@ -732,13 +952,16 @@ async function syncBlurUnlocker(scriptId, matches, enabled) {
       }
     : null;
 
-  await replaceDynamicContentScript(scriptId, definition);
+  const { changed } = await replaceDynamicContentScript(scriptId, definition);
 
   if (definition) {
-    await injectScriptIntoMatchingTabs(matches, definition.js, true);
+    if (changed || forceInject) {
+      await injectScriptIntoMatchingTabs(matches, definition.js, true);
+    }
     return;
   }
 
+  if (!changed && !forceInject) return;
   const tabs = await chrome.tabs.query({ url: matches });
   for (const tab of tabs) {
     if (typeof tab.id !== 'number' || tab.discarded) continue;
@@ -761,7 +984,7 @@ function isChessigmaUrl(rawUrl) {
   }
 }
 
-async function syncInfHumanMove(enabled) {
+async function syncInfHumanMove(enabled, forceInject = false) {
   const bridgeDef = enabled
     ? {
         matches: CHESSIGMA_MATCHES,
@@ -782,14 +1005,10 @@ async function syncInfHumanMove(enabled) {
       }
     : null;
 
-  const wasEnabled =
-    (await chrome.scripting.getRegisteredContentScripts({ ids: [INF_HUMAN_MOVE_MAIN_ID] }))
-      .length > 0;
+  const mainRes = await replaceDynamicContentScript(INF_HUMAN_MOVE_MAIN_ID, mainDef);
+  const bridgeRes = await replaceDynamicContentScript(INF_HUMAN_MOVE_BRIDGE_ID, bridgeDef);
 
-  await replaceDynamicContentScript(INF_HUMAN_MOVE_MAIN_ID, mainDef);
-  await replaceDynamicContentScript(INF_HUMAN_MOVE_BRIDGE_ID, bridgeDef);
-
-  if (enabled && !wasEnabled) {
+  if (enabled && (mainRes.changed || bridgeRes.changed || forceInject)) {
     const tabs = await chrome.tabs.query({ url: CHESSIGMA_MATCHES });
     for (const tab of tabs) {
       if (typeof tab.id !== 'number' || tab.discarded) continue;
@@ -873,11 +1092,25 @@ function createContextMenu(props) {
   });
 }
 
-async function syncTabFreezeMenu(qol) {
-  await removeAllContextMenus();
-  const hasTabContext = Boolean(chrome.contextMenus?.ContextType?.TAB);
+let lastMenuConfig = null;
+
+async function syncTabFreezeMenu(qol, { force = false } = {}) {
   const enableDebugFreeze = Boolean(qol?.tabDebugFreezeMenu);
   const enableUnload = Boolean(qol?.tabFreezeMenu);
+  const enableSaveImageAsPng = Boolean(qol?.saveImageAsPng);
+
+  if (
+    !force &&
+    lastMenuConfig &&
+    lastMenuConfig.tabDebugFreezeMenu === enableDebugFreeze &&
+    lastMenuConfig.tabFreezeMenu === enableUnload &&
+    lastMenuConfig.saveImageAsPng === enableSaveImageAsPng
+  ) {
+    return { ok: true, skipped: true };
+  }
+
+  await removeAllContextMenus();
+  const hasTabContext = Boolean(chrome.contextMenus?.ContextType?.TAB);
 
   // Always create Open Settings first so it sits at the top of the action right-click menu.
   const openSettingsRes = await createContextMenu({
@@ -886,7 +1119,7 @@ async function syncTabFreezeMenu(qol) {
     contexts: ['action']
   });
 
-  if (Boolean(qol?.saveImageAsPng)) {
+  if (enableSaveImageAsPng) {
     await createContextMenu({
       id: MENU_SAVE_IMAGE_AS_PNG,
       title: 'Save Image as PNG',
@@ -895,7 +1128,11 @@ async function syncTabFreezeMenu(qol) {
   }
 
   if (!enableDebugFreeze && !enableUnload) {
-    console.info('[Multitools] Action menu synced (Open Settings only).', openSettingsRes);
+    lastMenuConfig = {
+      tabDebugFreezeMenu: enableDebugFreeze,
+      tabFreezeMenu: enableUnload,
+      saveImageAsPng: enableSaveImageAsPng
+    };
     return { ok: true, hasTabContext, error: openSettingsRes.error };
   }
 
@@ -921,13 +1158,12 @@ async function syncTabFreezeMenu(qol) {
     });
   }
 
-  console.info('[Multitools] Tab freeze/unload menus synced:', {
-    contexts,
-    enableDebugFreeze,
-    enableUnload,
-    openSettingsRes,
-    ...res
-  });
+  lastMenuConfig = {
+    tabDebugFreezeMenu: enableDebugFreeze,
+    tabFreezeMenu: enableUnload,
+    saveImageAsPng: enableSaveImageAsPng
+  };
+
   return { ...res, hasTabContext };
 }
 
@@ -947,7 +1183,7 @@ async function injectScriptIntoMatchingTabs(matches, files, allFrames = true) {
   }
 }
 
-async function syncQolGuards(qol) {
+async function syncQolGuards(qol, forceInject = false) {
   const flagFiles = [];
   if (qol?.blockCtrlSSave) {
     flagFiles.push('content/qol-flags/block-ctrl-s.js');
@@ -971,13 +1207,13 @@ async function syncQolGuards(qol) {
         }
       : null;
 
-  await replaceDynamicContentScript(QOL_GUARDS_SCRIPT_ID, definition);
-  if (definition) {
+  const { changed } = await replaceDynamicContentScript(QOL_GUARDS_SCRIPT_ID, definition);
+  if (definition && (changed || forceInject)) {
     await injectScriptIntoMatchingTabs(WEB_MATCHES, definition.js, true);
   }
 }
 
-async function syncForceAllowCopy(qol) {
+async function syncForceAllowCopy(qol, forceInject = false) {
   const definition = qol?.forceAllowCopy
     ? {
         matches: WEB_MATCHES,
@@ -989,8 +1225,8 @@ async function syncForceAllowCopy(qol) {
       }
     : null;
 
-  await replaceDynamicContentScript(FORCE_ALLOW_COPY_SCRIPT_ID, definition);
-  if (definition) {
+  const { changed } = await replaceDynamicContentScript(FORCE_ALLOW_COPY_SCRIPT_ID, definition);
+  if (definition && (changed || forceInject)) {
     await injectScriptIntoMatchingTabs(WEB_MATCHES, definition.js, true);
   }
 }
@@ -1099,7 +1335,7 @@ async function saveImageAsPngFromContextMenu(info, tab) {
   }
 }
 
-async function syncYouTubeControls(qol) {
+async function syncYouTubeControls(qol, forceInject = false) {
   const flagFiles = [];
   if (qol?.youtubeShortControl) {
     flagFiles.push('content/qol-flags/youtube-short.js');
@@ -1119,13 +1355,13 @@ async function syncYouTubeControls(qol) {
         }
       : null;
 
-  await replaceDynamicContentScript(YOUTUBE_CONTROLS_SCRIPT_ID, definition);
-  if (definition) {
+  const { changed } = await replaceDynamicContentScript(YOUTUBE_CONTROLS_SCRIPT_ID, definition);
+  if (definition && (changed || forceInject)) {
     await injectScriptIntoMatchingTabs(YOUTUBE_MATCHES, definition.js, false);
   }
 }
 
-async function syncAutoBypass(qol) {
+async function syncAutoBypass(qol, forceInject = false) {
   const definition = qol?.autoBypassBlocked
     ? {
         matches: WEB_MATCHES,
@@ -1136,15 +1372,27 @@ async function syncAutoBypass(qol) {
       }
     : null;
 
-  await replaceDynamicContentScript(AUTO_BYPASS_SCRIPT_ID, definition);
-  if (definition) {
+  const { changed } = await replaceDynamicContentScript(AUTO_BYPASS_SCRIPT_ID, definition);
+  if (definition && (changed || forceInject)) {
     await injectScriptIntoMatchingTabs(WEB_MATCHES, definition.js, false);
   }
 }
 
-function enqueueQolSync() {
+let qolSyncPendingPromise = null;
+let qolSyncPendingForce = false;
+
+function enqueueQolSync({ forceInject = false } = {}) {
+  qolSyncPendingForce = qolSyncPendingForce || Boolean(forceInject);
+  if (qolSyncPendingPromise) {
+    return qolSyncPendingPromise;
+  }
+
   const run = qolSyncQueue.then(async () => {
-    const state = await getState();
+    qolSyncPendingPromise = null;
+    const runForceInject = qolSyncPendingForce;
+    qolSyncPendingForce = false;
+
+    const state = await getCachedState();
     let spotifyError = null;
     let chessigmaError = null;
     let infHumanMoveError = null;
@@ -1166,15 +1414,25 @@ function enqueueQolSync() {
       youtubeOutcome,
       autoBypassOutcome
     ] = await Promise.allSettled([
-      syncSpotifyUnlocker(state.qol.spotifyUnlocker),
-      syncBlurUnlocker(CHESSIGMA_SCRIPT_ID, CHESSIGMA_MATCHES, state.qol.chessigmaUnlocker),
-      syncInfHumanMove(state.qol.infHumanMove),
-      syncBlurUnlocker(MOBBIN_SCRIPT_ID, MOBBIN_MATCHES, state.qol.mobbinUnlocker),
-      syncTabFreezeMenu(state.qol),
-      syncQolGuards(state.qol),
-      syncForceAllowCopy(state.qol),
-      syncYouTubeControls(state.qol),
-      syncAutoBypass(state.qol)
+      syncSpotifyUnlocker(state.qol.spotifyUnlocker, runForceInject),
+      syncBlurUnlocker(
+        CHESSIGMA_SCRIPT_ID,
+        CHESSIGMA_MATCHES,
+        state.qol.chessigmaUnlocker,
+        runForceInject
+      ),
+      syncInfHumanMove(state.qol.infHumanMove, runForceInject),
+      syncBlurUnlocker(
+        MOBBIN_SCRIPT_ID,
+        MOBBIN_MATCHES,
+        state.qol.mobbinUnlocker,
+        runForceInject
+      ),
+      syncTabFreezeMenu(state.qol, { force: runForceInject }),
+      syncQolGuards(state.qol, runForceInject),
+      syncForceAllowCopy(state.qol, runForceInject),
+      syncYouTubeControls(state.qol, runForceInject),
+      syncAutoBypass(state.qol, runForceInject)
     ]);
 
     if (spotifyOutcome.status === 'rejected') {
@@ -1242,6 +1500,7 @@ function enqueueQolSync() {
     };
   });
 
+  qolSyncPendingPromise = run;
   qolSyncQueue = run.catch(() => {});
   return run;
 }
@@ -1477,8 +1736,10 @@ async function switchAwayFromActiveTab(tab, actionLabel) {
 }
 
 async function unfreezeDebugTab(tabId) {
+  await ensureDebugFrozenTabsLoaded();
   if (!debugFrozenTabs.has(tabId)) return;
   debugFrozenTabs.delete(tabId);
+  await persistDebugFrozenTabs();
 
   try {
     await chrome.debugger.sendCommand({ tabId }, 'Page.setWebLifecycleState', {
@@ -1506,6 +1767,7 @@ async function debugFreezeSingleTab(tab) {
     return;
   }
 
+  await ensureDebugFrozenTabsLoaded();
   if (debugFrozenTabs.has(tab.id)) return;
 
   if (!(await switchAwayFromActiveTab(tab, 'Freeze Tab'))) {
@@ -1516,12 +1778,14 @@ async function debugFreezeSingleTab(tab) {
     await markTabFrozen(tab);
     await chrome.debugger.attach({ tabId: tab.id }, '1.3');
     debugFrozenTabs.add(tab.id);
+    await persistDebugFrozenTabs();
     await chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.enable');
     await chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.setWebLifecycleState', {
       state: 'frozen'
     });
   } catch (err) {
     debugFrozenTabs.delete(tab.id);
+    await persistDebugFrozenTabs();
     try {
       await chrome.debugger.detach({ tabId: tab.id });
     } catch {
@@ -1544,8 +1808,10 @@ async function freezeSingleTab(tab) {
     return;
   }
 
+  await ensureDebugFrozenTabsLoaded();
   if (debugFrozenTabs.has(tab.id)) {
     debugFrozenTabs.delete(tab.id);
+    await persistDebugFrozenTabs();
     try {
       await chrome.debugger.detach({ tabId: tab.id });
     } catch {
@@ -1648,7 +1914,7 @@ chrome.webNavigation.onErrorOccurred.addListener(
     const isBanner = rules.BANNER_NETWORK_ERRORS.includes(details.error);
     if (!isSilent && !isBanner) return;
 
-    const state = await getState();
+    const state = await getCachedState();
     if (!state.qol.autoBypassBlocked) return;
 
     let hostname = '';
@@ -1679,34 +1945,36 @@ chrome.webNavigation.onErrorOccurred.addListener(
   { url: [{ schemes: ['http', 'https'] }] }
 );
 
-chrome.webNavigation.onBeforeNavigate.addListener(
-  async (details) => {
-    if (details.frameId !== 0 || details.tabId < 0) return;
-    if (details.frameType && details.frameType !== 'outermost_frame') return;
-    if (!isValidHttpUrl(details.url)) return;
+async function handleUnicodeBeforeNavigate(details) {
+  if (details.frameId !== 0 || details.tabId < 0) return;
+  if (details.frameType && details.frameType !== 'outermost_frame') return;
+  if (!isValidHttpUrl(details.url)) return;
+  if (cachedState && !cachedState.protection?.unicodeDomainWarning) return;
 
-    const state = await getState();
-    if (!state.protection.unicodeDomainWarning) return;
+  const check = inspectUrlDomain(details.url);
+  if (!check.suspicious) return;
 
-    const check = inspectUrlDomain(details.url);
-    if (!check.suspicious) return;
+  const state = await getCachedState();
+  if (!state.protection.unicodeDomainWarning) return;
 
-    const allowed = await getAllowedUnicodeDomains();
-    if (allowed.includes(check.actualDomain)) return;
+  const allowed = await getAllowedUnicodeDomains();
+  if (allowed.includes(check.actualDomain)) return;
 
-    try {
-      await chrome.tabs.update(details.tabId, {
-        url: buildWarningPageUrl(details.url, check)
-      });
-    } catch {
-      // Ignore if tab closed before redirect.
-    }
-  },
-  { url: [{ schemes: ['http', 'https'] }] }
-);
+  try {
+    await chrome.tabs.update(details.tabId, {
+      url: buildWarningPageUrl(details.url, check)
+    });
+  } catch {
+    // Ignore if tab closed before redirect.
+  }
+}
 
 async function handleTabRemovedAudioCleanup(tabId) {
-  await stopTabAudio(tabId);
+  const map = await getTabVolumesMap();
+  const hasCapturedAudio = String(tabId) in map || offscreenKnownOpen === true;
+  if (hasCapturedAudio) {
+    await stopTabAudio(tabId);
+  }
   const soloState = await getSoloState();
   if (!soloState) return;
 
@@ -1726,15 +1994,21 @@ async function handleTabRemovedAudioCleanup(tabId) {
 
 async function handleTabUpdatedAudioSync(tabId, changeInfo) {
   if (changeInfo.discarded === true) {
-    await stopTabAudio(tabId);
+    const map = await getTabVolumesMap();
+    if (String(tabId) in map || offscreenKnownOpen === true) {
+      await stopTabAudio(tabId);
+    }
   }
 
   if (changeInfo.mutedInfo && typeof changeInfo.mutedInfo.muted === 'boolean') {
-    await enqueueTabVolume(tabId, () =>
-      syncCapturedTabGain(tabId, changeInfo.mutedInfo.muted)
-    );
+    const nextMuted = changeInfo.mutedInfo.muted;
+    tabMutedCache.set(tabId, nextMuted);
+    const map = await getTabVolumesMap();
+    if (String(tabId) in map) {
+      await enqueueTabVolume(tabId, () => syncCapturedTabGain(tabId, nextMuted));
+    }
 
-    if (changeInfo.mutedInfo.muted === false) {
+    if (nextMuted === false) {
       const soloState = await getSoloState();
       if (soloState && soloState.mutedTabIds.includes(tabId)) {
         const remaining = soloState.mutedTabIds.filter((id) => id !== tabId);
@@ -1745,13 +2019,21 @@ async function handleTabUpdatedAudioSync(tabId, changeInfo) {
     }
   }
 
-  if (
+  const hasAudioDelta =
     changeInfo.mutedInfo !== undefined ||
     changeInfo.audible !== undefined ||
-    changeInfo.discarded !== undefined ||
-    changeInfo.status === 'complete'
-  ) {
-    updateActionBadge();
+    changeInfo.discarded !== undefined;
+
+  if (hasAudioDelta) {
+    scheduleActionBadgeUpdate();
+    return;
+  }
+
+  if (changeInfo.status === 'complete') {
+    const state = cachedState || (await getCachedState());
+    if (state.enabledTools.includes('sound-control')) {
+      scheduleActionBadgeUpdate();
+    }
   }
 }
 
@@ -1780,20 +2062,56 @@ function buildDomainMatchPatterns(domains) {
   return Array.from(patterns);
 }
 
+function sameStringArray(a, b) {
+  const listA = Array.isArray(a) ? a : [];
+  const listB = Array.isArray(b) ? b : [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i++) {
+    if (listA[i] !== listB[i]) return false;
+  }
+  return true;
+}
+
+function sameScriptDefinition(existingScript, definition) {
+  if (!existingScript && !definition) return true;
+  if (!existingScript || !definition) return false;
+  return (
+    sameStringArray(existingScript.matches, definition.matches) &&
+    sameStringArray(existingScript.excludeMatches, definition.excludeMatches) &&
+    sameStringArray(existingScript.js, definition.js) &&
+    (existingScript.runAt || 'document_idle') === (definition.runAt || 'document_idle') &&
+    (existingScript.world || 'ISOLATED') === (definition.world || 'ISOLATED') &&
+    Boolean(existingScript.allFrames) === Boolean(definition.allFrames) &&
+    Boolean(existingScript.matchOriginAsFallback) === Boolean(definition.matchOriginAsFallback)
+  );
+}
+
 async function replaceDynamicContentScript(id, definition) {
   const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
-  if (existing.length > 0) {
+  const current = existing[0] || null;
+  if (sameScriptDefinition(current, definition)) {
+    return { changed: false, enabled: Boolean(definition) };
+  }
+  if (current) {
     await chrome.scripting.unregisterContentScripts({ ids: [id] });
   }
   if (definition) {
     await chrome.scripting.registerContentScripts([{ id, ...definition }]);
   }
+  return { changed: true, enabled: Boolean(definition) };
 }
 
+let protectionSyncPendingPromise = null;
+
 function enqueueProtectionSync() {
+  if (protectionSyncPendingPromise) {
+    return protectionSyncPendingPromise;
+  }
+
   const run = protectionSyncQueue.then(async () => {
+    protectionSyncPendingPromise = null;
     await ensureFpSessionSeed();
-    const state = await getState();
+    const state = await getCachedState();
     const p = state.protection;
     const fpOptions = resolveFingerprintOptions(p);
     const flagFiles = FINGERPRINT_OPTION_META.filter((m) => fpOptions[m.key]).map((m) => m.flagFile);
@@ -1884,11 +2202,13 @@ function enqueueProtectionSync() {
     return { ok: true };
   });
 
-  protectionSyncQueue = run.catch((err) => {
+  const safeRun = run.catch((err) => {
     console.error('[Multitools] Protection sync error:', err);
     return { ok: false, error: err?.message || String(err) };
   });
-  return protectionSyncQueue;
+  protectionSyncPendingPromise = safeRun;
+  protectionSyncQueue = safeRun;
+  return safeRun;
 }
 
 function getNextAlarmTimestamp(scheduleTime, minAfterNowMs = 0) {
@@ -1902,9 +2222,22 @@ function getNextAlarmTimestamp(scheduleTime, minAfterNowMs = 0) {
   return target.getTime();
 }
 
+let bingSyncPendingPromise = null;
+let bingSyncPendingAfterScheduledRun = false;
+
 function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
+  bingSyncPendingAfterScheduledRun =
+    bingSyncPendingAfterScheduledRun || Boolean(afterScheduledRun);
+  if (bingSyncPendingPromise) {
+    return bingSyncPendingPromise;
+  }
+
   const run = bingSyncQueue.then(async () => {
-    const state = await getState();
+    bingSyncPendingPromise = null;
+    const runAfterScheduled = bingSyncPendingAfterScheduledRun;
+    bingSyncPendingAfterScheduledRun = false;
+
+    const state = await getCachedState();
     const bing = state.automation?.bing;
     const enabled = Boolean(bing?.enabled);
 
@@ -1922,12 +2255,13 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
 
     if (enabled && bing?.scheduleEnabled) {
       await chrome.alarms.create(BING_AUTOMATE_ALARM, {
-        when: getNextAlarmTimestamp(bing.scheduleTime, afterScheduledRun ? 60_000 : 0),
+        when: getNextAlarmTimestamp(bing.scheduleTime, runAfterScheduled ? 60_000 : 0),
         periodInMinutes: 1440
       });
     }
 
     if (!enabled) {
+      cachedBingRunning = false;
       await chrome.storage.local.set({
         bingAutomationRuntime: { running: false, searches: [], tabsToClose: [] }
       });
@@ -1936,11 +2270,13 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
     return { ok: true };
   });
 
-  bingSyncQueue = run.catch((err) => {
+  const safeRun = run.catch((err) => {
     console.error('[Multitools] Bing automation sync error:', err);
     return { ok: false, error: err?.message || String(err) };
   });
-  return bingSyncQueue;
+  bingSyncPendingPromise = safeRun;
+  bingSyncQueue = safeRun;
+  return safeRun;
 }
 
 const BING_AUTOMATION_TABS_KEY = 'bingAutomationTabs';
@@ -1979,21 +2315,59 @@ function enqueueBingTabsOp(fn) {
   return next;
 }
 
+async function ensureBingRunningCached() {
+  if (cachedBingRunning !== null) return cachedBingRunning;
+  if (!bingRunningLoadPromise) {
+    bingRunningLoadPromise = chrome.storage.local
+      .get('bingAutomationRuntime')
+      .then((localData) => {
+        cachedBingRunning = Boolean(localData.bingAutomationRuntime?.running);
+        return cachedBingRunning;
+      })
+      .finally(() => {
+        bingRunningLoadPromise = null;
+      });
+  }
+  return bingRunningLoadPromise;
+}
+
 async function getBingAutomationTabs() {
-  const data = await chrome.storage.session.get(BING_AUTOMATION_TABS_KEY);
-  const raw = data[BING_AUTOMATION_TABS_KEY];
+  if (cachedBingTabs) {
+    return {
+      ownerTabIds: [...cachedBingTabs.ownerTabIds],
+      childTabIds: [...cachedBingTabs.childTabIds]
+    };
+  }
+  if (!bingTabsLoadPromise) {
+    bingTabsLoadPromise = chrome.storage.session
+      .get(BING_AUTOMATION_TABS_KEY)
+      .then((data) => {
+        const raw = data[BING_AUTOMATION_TABS_KEY];
+        cachedBingTabs = {
+          ownerTabIds: Array.isArray(raw?.ownerTabIds) ? [...raw.ownerTabIds] : [],
+          childTabIds: Array.isArray(raw?.childTabIds) ? [...raw.childTabIds] : []
+        };
+        return cachedBingTabs;
+      })
+      .finally(() => {
+        bingTabsLoadPromise = null;
+      });
+  }
+  const resolved = await bingTabsLoadPromise;
   return {
-    ownerTabIds: Array.isArray(raw?.ownerTabIds) ? raw.ownerTabIds : [],
-    childTabIds: Array.isArray(raw?.childTabIds) ? raw.childTabIds : []
+    ownerTabIds: [...resolved.ownerTabIds],
+    childTabIds: [...resolved.childTabIds]
   };
 }
 
 async function saveBingAutomationTabs(tabs) {
+  const normalized = {
+    ownerTabIds: Array.from(new Set(tabs.ownerTabIds || [])),
+    childTabIds: Array.from(new Set(tabs.childTabIds || []))
+  };
+  cachedBingTabs = normalized;
   await chrome.storage.session.set({
-    [BING_AUTOMATION_TABS_KEY]: {
-      ownerTabIds: Array.from(new Set(tabs.ownerTabIds || [])),
-      childTabIds: Array.from(new Set(tabs.childTabIds || []))
-    }
+    [BING_AUTOMATION_TABS_KEY]: normalized
   });
 }
 
@@ -2079,13 +2453,14 @@ function removeTrackedBingTab(tabId) {
 }
 
 async function runBingAutomation(source = 'manual') {
-  const state = await getState();
+  const state = await getCachedState();
   if (!state.automation?.bing?.enabled) {
     return { ok: false, error: 'Bing Automate is disabled.' };
   }
   await enqueueBingAutomationSync({ afterScheduledRun: source === 'scheduled' });
   await clearAllBingAutomationTabs();
   const startedAt = Date.now();
+  cachedBingRunning = true;
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: true,
@@ -2142,6 +2517,7 @@ async function runBingAutomation(source = 'manual') {
 
 async function stopBingAutomation() {
   await clearAllBingAutomationTabs();
+  cachedBingRunning = false;
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: false,
@@ -2163,7 +2539,7 @@ async function runBingPageTest(page) {
   if (!targetUrl) {
     return { ok: false, error: 'Invalid test page.' };
   }
-  const state = await getState();
+  const state = await getCachedState();
   if (!state.devMode) {
     return { ok: false, error: 'Developer Mode is disabled.' };
   }
@@ -2176,6 +2552,7 @@ async function runBingPageTest(page) {
   const tabsToClose = state.automation.bing.autoCloseWhenDone
     ? [{ url: targetUrl, timeout: jitterAutomationMs(5000, 500) }]
     : [];
+  cachedBingRunning = true;
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: true,
@@ -2287,7 +2664,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     return;
   }
   if (alarm.name !== BING_AUTOMATE_ALARM) return;
-  const state = await getState();
+  const state = await getCachedState();
   if (state.automation?.bing?.enabled && state.automation?.bing?.scheduleEnabled) {
     await runBingAutomation('scheduled');
   }
@@ -2301,16 +2678,16 @@ chrome.runtime.onInstalled.addListener((details) => {
     chrome.storage.local.remove(['updateCheckState', 'notifiedUpdateVersion']).catch(() => {});
   }
   chrome.storage.local.set(versionRecord).catch(() => {});
-  enqueueQolSync();
+  enqueueQolSync({ forceInject: true });
   enqueueProtectionSync();
   enqueueBingAutomationSync();
   ensureUpdateCheckAlarm();
   runUpdateCheck({ force: false });
-  updateActionBadge();
+  scheduleActionBadgeUpdate({ immediate: true });
 });
 
 async function checkMissedBingSchedule() {
-  const state = await getState();
+  const state = await getCachedState();
   const bing = state.automation?.bing;
   if (!bing?.enabled || !bing?.scheduleEnabled) return;
 
@@ -2321,6 +2698,7 @@ async function checkMissedBingSchedule() {
   if (now.getTime() < todayTarget.getTime()) return;
 
   const localData = await chrome.storage.local.get(['bingAutomationMeta', 'bingAutomationRuntime']);
+  cachedBingRunning = Boolean(localData.bingAutomationRuntime?.running);
   if (localData.bingAutomationRuntime?.running) return;
   const lastRunAt = Number(localData.bingAutomationMeta?.lastRunAt || 0);
   if (lastRunAt >= todayTarget.getTime() - 60_000) return;
@@ -2329,13 +2707,13 @@ async function checkMissedBingSchedule() {
 }
 
 chrome.runtime.onStartup.addListener(async () => {
-  enqueueQolSync();
+  enqueueQolSync({ forceInject: true });
   enqueueProtectionSync();
   await enqueueBingAutomationSync();
   await checkMissedBingSchedule();
   ensureUpdateCheckAlarm();
   runUpdateCheck({ force: false });
-  updateActionBadge();
+  scheduleActionBadgeUpdate({ immediate: true });
 });
 
 chrome.notifications?.onClicked?.addListener((notificationId) => {
@@ -2345,17 +2723,39 @@ chrome.notifications?.onClicked?.addListener((notificationId) => {
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === 'local' && changes.qol) {
+  if (areaName === 'session') {
+    if (changes[BING_AUTOMATION_TABS_KEY]) {
+      const next = changes[BING_AUTOMATION_TABS_KEY].newValue;
+      cachedBingTabs = {
+        ownerTabIds: Array.isArray(next?.ownerTabIds) ? [...next.ownerTabIds] : [],
+        childTabIds: Array.isArray(next?.childTabIds) ? [...next.childTabIds] : []
+      };
+    }
+    return;
+  }
+
+  if (areaName !== 'local') return;
+
+  if (changes.bingAutomationRuntime) {
+    cachedBingRunning = Boolean(changes.bingAutomationRuntime.newValue?.running);
+  }
+
+  const hasSettingsChange = Object.keys(changes).some((key) => !NON_SETTINGS_STORAGE_KEYS.has(key));
+  if (hasSettingsChange) {
+    invalidateCachedState();
+  }
+
+  if (changes.qol) {
     enqueueQolSync();
   }
-  if (areaName === 'local' && changes.protection) {
+  if (changes.protection) {
     enqueueProtectionSync();
   }
-  if (areaName === 'local' && changes.automation) {
+  if (changes.automation) {
     enqueueBingAutomationSync();
   }
-  if (areaName === 'local' && changes.enabledTools) {
-    updateActionBadge();
+  if (changes.enabledTools) {
+    scheduleActionBadgeUpdate();
   }
 });
 
@@ -2371,43 +2771,60 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
-chrome.debugger.onDetach.addListener((source) => {
-  if (typeof source?.tabId === 'number' && debugFrozenTabs.has(source.tabId)) {
+chrome.debugger.onDetach.addListener(async (source) => {
+  if (typeof source?.tabId !== 'number') return;
+  await ensureDebugFrozenTabsLoaded();
+  if (debugFrozenTabs.has(source.tabId)) {
     debugFrozenTabs.delete(source.tabId);
+    await persistDebugFrozenTabs();
     restoreTabAfterUnfreeze(source.tabId);
   }
 });
 
+const tabLastOrigin = new Map();
+const pendingBgRedirectAlerts = new Map();
+
 chrome.tabs.onActivated.addListener((activeInfo) => {
   if (typeof activeInfo?.tabId === 'number') {
     unfreezeDebugTab(activeInfo.tabId);
+    const alert = pendingBgRedirectAlerts.get(activeInfo.tabId);
+    if (alert) {
+      pendingBgRedirectAlerts.delete(activeInfo.tabId);
+      chrome.tabs
+        .sendMessage(activeInfo.tabId, {
+          type: 'BG_TAB_REDIRECT_ALERT',
+          fromOrigin: alert.fromOrigin,
+          toOrigin: alert.toOrigin
+        })
+        .catch(() => {});
+    }
   }
-  updateActionBadge();
+  scheduleActionBadgeUpdate();
 });
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) {
+    await ensureDebugFrozenTabsLoaded();
     if (debugFrozenTabs.size > 0) {
       const [activeTab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
       if (typeof activeTab?.id === 'number') {
         unfreezeDebugTab(activeTab.id);
       }
     }
-    updateActionBadge();
+    scheduleActionBadgeUpdate();
   }
 });
 
 chrome.tabs.onCreated.addListener((tab) => {
+  if (cachedBingRunning === false) return;
   if (typeof tab?.id !== 'number' || typeof tab.openerTabId !== 'number') return;
   const initialUrl = tab.pendingUrl || tab.url || '';
   if (isBrowserInternalTabUrl(initialUrl)) return;
 
   enqueueBingTabsOp(async () => {
-    const [localData, state] = await Promise.all([
-      chrome.storage.local.get('bingAutomationRuntime'),
-      getState()
-    ]);
-    if (!localData.bingAutomationRuntime?.running || !state.automation?.bing?.enabled) {
+    if (!(await ensureBingRunningCached())) return;
+    const state = await getCachedState();
+    if (!state.automation?.bing?.enabled) {
       return;
     }
     const tracked = await getBingAutomationTabs();
@@ -2470,6 +2887,7 @@ chrome.tabs.onCreated.addListener((tab) => {
 chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
   if (details.tabId < 0) return;
   const rawUrl = String(details.url || '');
+
   if (
     rawUrl.startsWith('http://') ||
     rawUrl.startsWith('https://') ||
@@ -2477,10 +2895,12 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
     rawUrl.startsWith('blob:') ||
     rawUrl.startsWith('data:')
   ) {
+    await handleUnicodeBeforeNavigate(details);
     return;
   }
-  const localData = await chrome.storage.local.get('bingAutomationRuntime');
-  if (!localData.bingAutomationRuntime?.running) return;
+
+  if (cachedBingRunning === false) return;
+  if (!(await ensureBingRunningCached())) return;
   const tracked = await getBingAutomationTabs();
   if (!tracked.childTabIds.includes(details.tabId)) return;
   clearBingChildTimer(details.tabId);
@@ -2489,9 +2909,9 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
 });
 
 chrome.downloads.onCreated.addListener(async (downloadItem) => {
+  if (cachedBingRunning === false) return;
   if (!downloadItem || typeof downloadItem.id !== 'number') return;
-  const localData = await chrome.storage.local.get('bingAutomationRuntime');
-  if (!localData.bingAutomationRuntime?.running) return;
+  if (!(await ensureBingRunningCached())) return;
   const tracked = await getBingAutomationTabs();
   const fromTrackedTab =
     typeof downloadItem.tabId === 'number' &&
@@ -2505,28 +2925,39 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
   await chrome.downloads.erase({ id: downloadItem.id }).catch(() => {});
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
-  debugFrozenTabs.delete(tabId);
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  tabLastOrigin.delete(tabId);
+  pendingBgRedirectAlerts.delete(tabId);
+  tabMutedCache.delete(tabId);
   bypassRedirectCooldown.delete(tabId);
+  await ensureDebugFrozenTabsLoaded();
+  if (debugFrozenTabs.delete(tabId)) {
+    await persistDebugFrozenTabs();
+  }
   handleTabRemovedAudioCleanup(tabId);
-  removeTrackedBingTab(tabId);
+  if (cachedBingRunning !== false) {
+    removeTrackedBingTab(tabId);
+  }
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (debugFrozenTabs.has(tabId) && (changeInfo.status === 'loading' || changeInfo.url)) {
-    unfreezeDebugTab(tabId);
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  if (changeInfo.status === 'loading' || changeInfo.url) {
+    await ensureDebugFrozenTabsLoaded();
+    if (debugFrozenTabs.has(tabId)) {
+      unfreezeDebugTab(tabId);
+    }
   }
   handleTabUpdatedAudioSync(tabId, changeInfo);
 
-  if (changeInfo.url || changeInfo.status === 'complete') {
+  if (cachedBingRunning !== false && (changeInfo.url || changeInfo.status === 'complete')) {
     enqueueBingTabsOp(async () => {
-      const [localData, state, tracked] = await Promise.all([
-        chrome.storage.local.get('bingAutomationRuntime'),
-        getState(),
+      if (!(await ensureBingRunningCached())) return;
+      const [state, tracked] = await Promise.all([
+        getCachedState(),
         getBingAutomationTabs()
       ]);
       if (!tracked.childTabIds.includes(tabId)) return;
-      if (!localData.bingAutomationRuntime?.running || !state.automation?.bing?.enabled) return;
+      if (!state.automation?.bing?.enabled) return;
 
       const currentTab = await chrome.tabs.get(tabId).catch(() => null);
       if (!currentTab) return;
@@ -2639,13 +3070,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: 'Invalid site hostname.' });
           return;
         }
-        const state = await getState();
+        const state = await getCachedState();
         const currentList = state.protection.protectionAllowlist || [];
         const trusted = Boolean(message.trusted);
         const nextList = trusted
           ? Array.from(new Set([...currentList, host]))
           : currentList.filter((item) => item !== host);
-        const saved = await saveState({
+        const saved = await saveCachedState({
           protection: { protectionAllowlist: nextList }
         });
         await enqueueProtectionSync();
@@ -2666,10 +3097,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         const key = `${source}->${target}`;
-        const state = await getState();
+        const state = await getCachedState();
         const existingTargets = state.protection.allowedFormTargets || [];
         if (!existingTargets.includes(key)) {
-          await saveState({
+          await saveCachedState({
             protection: { allowedFormTargets: [...existingTargets, key] }
           });
         }
@@ -2716,7 +3147,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: 'Unauthorized origin.' });
           return;
         }
-        const state = await getState();
+        const state = await getCachedState();
         if (!state.qol?.infHumanMove) {
           sendResponse({ ok: false, error: 'Inf Human Move is disabled.' });
           return;
@@ -2856,7 +3287,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             : { currentWindow: true };
         const [tabs, volumesMap] = await Promise.all([
           chrome.tabs.query(queryOpts),
-          getTabVolumesMap()
+          getTabVolumesMap(),
+          ensureDebugFrozenTabsLoaded()
         ]);
         const capturedIds = new Set(Object.keys(volumesMap).map(Number));
         for (const id of debugFrozenTabs) {
@@ -2907,25 +3339,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-const tabLastOrigin = new Map();
-const pendingBgRedirectAlerts = new Map();
-
-chrome.tabs.onRemoved.addListener((tabId) => {
-  tabLastOrigin.delete(tabId);
-  pendingBgRedirectAlerts.delete(tabId);
-});
-
-chrome.tabs.onActivated.addListener(({ tabId }) => {
-  const alert = pendingBgRedirectAlerts.get(tabId);
-  if (!alert) return;
-  pendingBgRedirectAlerts.delete(tabId);
-  chrome.tabs.sendMessage(tabId, {
-    type: 'BG_TAB_REDIRECT_ALERT',
-    fromOrigin: alert.fromOrigin,
-    toOrigin: alert.toOrigin
-  }).catch(() => {});
-});
-
 chrome.webNavigation.onCommitted.addListener(async (details) => {
   if (details.frameId !== 0 || !isValidHttpUrl(details.url)) return;
   let nextOrigin = '';
@@ -2946,14 +3359,14 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
   const isClientRedirect = details.transitionQualifiers?.includes('client_redirect');
   if (userInitiated.includes(details.transitionType) && !isClientRedirect) return;
 
-  const tab = await chrome.tabs.get(details.tabId).catch(() => null);
-  if (!tab || tab.active) return;
-
-  const state = await getState();
+  const state = await getCachedState();
   if (!state.protection.reverseTabnabGuard) return;
   const allowlist = state.protection.protectionAllowlist || [];
   const isAllowed = allowlist.some((d) => nextHost === d || nextHost.endsWith(`.${d}`));
   if (isAllowed) return;
+
+  const tab = await chrome.tabs.get(details.tabId).catch(() => null);
+  if (!tab || tab.active) return;
 
   pendingBgRedirectAlerts.set(details.tabId, { fromOrigin: prevOrigin, toOrigin: nextOrigin });
 });

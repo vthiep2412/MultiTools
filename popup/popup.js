@@ -30,23 +30,29 @@ openSettingsBtn.addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
 });
 
-function createFaviconElement(favIconUrl) {
-  const wrap = document.createElement('span');
-  wrap.className = 'tab-favicon-wrap';
+function updateFaviconElement(wrap, favIconUrl) {
+  const normalized = favIconUrl && !favIconUrl.startsWith('chrome://') ? favIconUrl : '';
+  if (wrap.dataset.faviconSrc === normalized) return;
+  wrap.dataset.faviconSrc = normalized;
 
-  if (favIconUrl && !favIconUrl.startsWith('chrome://')) {
+  if (normalized) {
     const img = document.createElement('img');
     img.className = 'tab-favicon';
     img.alt = '';
-    img.src = favIconUrl;
+    img.src = normalized;
     img.addEventListener('error', () => {
       wrap.innerHTML = GLOBE_SVG;
     });
-    wrap.appendChild(img);
+    wrap.replaceChildren(img);
   } else {
     wrap.innerHTML = GLOBE_SVG;
   }
+}
 
+function createFaviconElement(favIconUrl) {
+  const wrap = document.createElement('span');
+  wrap.className = 'tab-favicon-wrap';
+  updateFaviconElement(wrap, favIconUrl);
   return wrap;
 }
 
@@ -92,12 +98,16 @@ function createAudioEditorControls(tabInfo, {
   const root = document.createElement('div');
   root.className = 'audio-editor';
 
+  let latestTabInfo = { ...tabInfo };
+  let latestHasOtherRelevant = hasOtherRelevantTabs;
   let currentVolume = tabInfo.volume;
   let currentMono = tabInfo.mono;
   let currentChromeMuted = tabInfo.chromeMuted;
   let pendingSend = false;
   let queuedConfig = null;
   let isEditingInput = false;
+  let showingCaptureBlockedError = false;
+  let wheelRefreshTimer = null;
 
   const topRow = document.createElement('div');
   topRow.className = 'editor-top-row';
@@ -182,9 +192,11 @@ function createAudioEditorControls(tabInfo, {
 
   root.append(topRow, sliderWrap, actions, statusBox);
 
-  const syncVisuals = () => {
-    slider.value = String(currentVolume);
-    syncRangeFill(slider);
+  const syncVisuals = (syncSlider = true) => {
+    if (syncSlider) {
+      slider.value = String(currentVolume);
+      syncRangeFill(slider);
+    }
     hint.textContent = getLevelHint(currentVolume, currentMono);
 
     badgeBtn.textContent = formatVolumeText(currentVolume, currentMono);
@@ -196,16 +208,25 @@ function createAudioEditorControls(tabInfo, {
     resetBtn.classList.toggle('active', currentVolume === 100);
     boostBtn.classList.toggle('active', currentVolume === 200);
     monoBtn.classList.toggle('active', currentMono);
-    soloBtn.classList.toggle('active', tabInfo.isSoloOwner);
+    soloBtn.textContent = latestTabInfo.isSoloOwner ? 'Unsolo' : 'Solo';
+    soloBtn.title = latestTabInfo.isSoloOwner
+      ? 'Restore other muted tabs'
+      : 'Mute other playing or altered tabs in this window';
+    soloBtn.disabled = !latestTabInfo.isSoloOwner && !latestHasOtherRelevant;
+    soloBtn.classList.toggle('active', latestTabInfo.isSoloOwner);
 
-    chromeMuteBtn.innerHTML = currentChromeMuted ? MUTED_SVG : SPEAKER_SVG;
+    const nextMuteIcon = currentChromeMuted ? MUTED_SVG : SPEAKER_SVG;
+    if (chromeMuteBtn.dataset.muted !== String(currentChromeMuted)) {
+      chromeMuteBtn.dataset.muted = String(currentChromeMuted);
+      chromeMuteBtn.innerHTML = nextMuteIcon;
+    }
     chromeMuteBtn.classList.toggle('danger-active', currentChromeMuted);
     chromeMuteBtn.title = currentChromeMuted
       ? 'Unmute Chrome tab'
       : 'Mute Chrome tab (keeps slider config)';
     chromeMuteBtn.setAttribute('aria-label', chromeMuteBtn.title);
 
-    const captureBlocked = !tabInfo.canCapture;
+    const captureBlocked = !latestTabInfo.canCapture;
     slider.disabled = captureBlocked;
     muteBtn.disabled = captureBlocked;
     resetBtn.disabled = captureBlocked;
@@ -215,10 +236,15 @@ function createAudioEditorControls(tabInfo, {
 
     if (captureBlocked) {
       showError('Audio cannot be controlled on browser internal pages.');
+      showingCaptureBlockedError = true;
+    } else if (showingCaptureBlockedError) {
+      showingCaptureBlockedError = false;
+      statusBox.hidden = true;
     }
   };
 
   const showError = (message, showFocusFallback = false, pendingCfg = null) => {
+    showingCaptureBlockedError = false;
     statusBox.replaceChildren();
     const msg = document.createElement('div');
     msg.textContent = message;
@@ -235,7 +261,7 @@ function createAudioEditorControls(tabInfo, {
       focusApplyBtn.addEventListener('click', async () => {
         const res = await chrome.runtime.sendMessage({
           type: 'FOCUS_AND_SET_AUDIO',
-          tabId: tabInfo.id,
+          tabId: latestTabInfo.id,
           volume: pendingCfg?.volume ?? currentVolume,
           mono: pendingCfg?.mono ?? currentMono
         });
@@ -254,7 +280,7 @@ function createAudioEditorControls(tabInfo, {
       tabMuteFallbackBtn.addEventListener('click', async () => {
         const res = await chrome.runtime.sendMessage({
           type: 'TOGGLE_CHROME_MUTE',
-          tabId: tabInfo.id,
+          tabId: latestTabInfo.id,
           muted: !currentChromeMuted
         });
         if (res?.ok) {
@@ -272,7 +298,7 @@ function createAudioEditorControls(tabInfo, {
   };
 
   const pushConfig = async (nextPartial, refreshAfter = false) => {
-    if (!tabInfo.canCapture) return;
+    if (!latestTabInfo.canCapture) return;
     const nextVolume =
       nextPartial.volume === undefined
         ? currentVolume
@@ -296,7 +322,7 @@ function createAudioEditorControls(tabInfo, {
         shouldRefresh = shouldRefresh || target.refreshAfter;
         const res = await chrome.runtime.sendMessage({
           type: 'SET_TAB_AUDIO',
-          tabId: tabInfo.id,
+          tabId: latestTabInfo.id,
           volume: target.volume,
           mono: target.mono
         });
@@ -358,10 +384,10 @@ function createAudioEditorControls(tabInfo, {
   });
 
   const stopDrag = () => {
-    onDraggingChange(tabInfo.id, false);
+    onDraggingChange(latestTabInfo.id, false);
   };
   slider.addEventListener('pointerdown', () => {
-    onDraggingChange(tabInfo.id, true);
+    onDraggingChange(latestTabInfo.id, true);
     window.addEventListener('pointerup', stopDrag, { once: true });
     window.addEventListener('pointercancel', stopDrag, { once: true });
   });
@@ -371,7 +397,7 @@ function createAudioEditorControls(tabInfo, {
   });
 
   slider.addEventListener('change', () => {
-    onDraggingChange(tabInfo.id, false);
+    onDraggingChange(latestTabInfo.id, false);
     pushConfig({ volume: slider.value }, true);
   });
 
@@ -381,7 +407,12 @@ function createAudioEditorControls(tabInfo, {
       if (slider.disabled) return;
       e.preventDefault();
       const delta = e.deltaY < 0 || e.deltaX > 0 ? 5 : -5;
-      pushConfig({ volume: currentVolume + delta }, true);
+      pushConfig({ volume: currentVolume + delta }, false);
+      clearTimeout(wheelRefreshTimer);
+      wheelRefreshTimer = setTimeout(() => {
+        wheelRefreshTimer = null;
+        onChanged();
+      }, 220);
     },
     { passive: false }
   );
@@ -397,7 +428,7 @@ function createAudioEditorControls(tabInfo, {
   monoBtn.addEventListener('click', () => pushConfig({ mono: !currentMono }, true));
 
   soloBtn.addEventListener('click', async () => {
-    await chrome.runtime.sendMessage({ type: 'TOGGLE_SOLO', tabId: tabInfo.id });
+    await chrome.runtime.sendMessage({ type: 'TOGGLE_SOLO', tabId: latestTabInfo.id });
     onChanged();
   });
 
@@ -405,7 +436,7 @@ function createAudioEditorControls(tabInfo, {
     const nextMuted = !currentChromeMuted;
     const res = await chrome.runtime.sendMessage({
       type: 'TOGGLE_CHROME_MUTE',
-      tabId: tabInfo.id,
+      tabId: latestTabInfo.id,
       muted: nextMuted
     });
     if (res?.ok) {
@@ -414,6 +445,24 @@ function createAudioEditorControls(tabInfo, {
       onChanged();
     }
   });
+
+  root._updateState = (nextTabInfo, nextHasOtherRelevant) => {
+    latestTabInfo = { ...nextTabInfo };
+    latestHasOtherRelevant = nextHasOtherRelevant;
+    currentChromeMuted = nextTabInfo.chromeMuted;
+    const sliderInteractive = isEditingInput || pendingSend;
+    if (!sliderInteractive) {
+      currentVolume = nextTabInfo.volume;
+      currentMono = nextTabInfo.mono;
+    }
+    slider.setAttribute('aria-label', `Volume percentage for ${nextTabInfo.title}`);
+    syncVisuals(!sliderInteractive);
+  };
+
+  root._cleanup = () => {
+    clearTimeout(wheelRefreshTimer);
+    wheelRefreshTimer = null;
+  };
 
   syncVisuals();
   return root;
@@ -436,9 +485,9 @@ function createMutedIconPill(onUnmute) {
 }
 
 function createCurrentTabIdentity(tabInfo, { onUnmuteChrome, onResetCurrent }) {
+  let latestTabInfo = { ...tabInfo };
   const row = document.createElement('div');
   row.className = 'tab-identity';
-  row.title = `${tabInfo.title}\n${tabInfo.url}`;
 
   const favicon = createFaviconElement(tabInfo.favIconUrl);
 
@@ -447,43 +496,64 @@ function createCurrentTabIdentity(tabInfo, { onUnmuteChrome, onResetCurrent }) {
 
   const titleEl = document.createElement('div');
   titleEl.className = 'tab-title-text';
-  titleEl.textContent = tabInfo.title;
 
   const domainEl = document.createElement('div');
   domainEl.className = 'tab-domain-text';
-  domainEl.textContent = tabInfo.domain;
 
   meta.append(titleEl, domainEl);
 
   const pills = document.createElement('div');
   pills.className = 'tab-pills';
 
-  const currentPill = document.createElement('span');
-  currentPill.className = 'state-pill current';
-  currentPill.textContent = 'Current';
-  pills.appendChild(currentPill);
+  let lastPillKey = null;
 
-  if (tabInfo.audible) {
-    pills.appendChild(createPlayingPill());
-  }
+  const update = (nextTabInfo) => {
+    latestTabInfo = { ...nextTabInfo };
+    row.title = `${nextTabInfo.title}\n${nextTabInfo.url}`;
+    updateFaviconElement(favicon, nextTabInfo.favIconUrl);
+    titleEl.textContent = nextTabInfo.title;
+    domainEl.textContent = nextTabInfo.domain;
 
-  if (tabInfo.chromeMuted) {
-    pills.appendChild(createMutedIconPill(onUnmuteChrome));
-  }
+    const pillKey = `${Boolean(nextTabInfo.audible)}|${Boolean(nextTabInfo.chromeMuted)}|${Boolean(nextTabInfo.altered)}`;
+    if (pillKey !== lastPillKey) {
+      lastPillKey = pillKey;
+      pills.replaceChildren();
+      const currentPill = document.createElement('span');
+      currentPill.className = 'state-pill current';
+      currentPill.textContent = 'Current';
+      pills.appendChild(currentPill);
 
-  if (tabInfo.altered || tabInfo.chromeMuted) {
-    const resetBtn = document.createElement('button');
-    resetBtn.type = 'button';
-    resetBtn.className = 'mini-icon-btn';
-    resetBtn.innerHTML = RESET_SVG;
-    resetBtn.title = 'Reset current tab to 100%';
-    resetBtn.setAttribute('aria-label', 'Reset current tab to 100%');
-    resetBtn.addEventListener('click', onResetCurrent);
-    pills.appendChild(resetBtn);
-  }
+      if (nextTabInfo.audible) {
+        pills.appendChild(createPlayingPill());
+      }
+      if (nextTabInfo.chromeMuted) {
+        pills.appendChild(createMutedIconPill(() => onUnmuteChrome(latestTabInfo)));
+      }
+      if (nextTabInfo.altered || nextTabInfo.chromeMuted) {
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'mini-icon-btn';
+        resetBtn.innerHTML = RESET_SVG;
+        resetBtn.title = 'Reset current tab to 100%';
+        resetBtn.setAttribute('aria-label', 'Reset current tab to 100%');
+        resetBtn.addEventListener('click', () => onResetCurrent(latestTabInfo));
+        pills.appendChild(resetBtn);
+      }
+    }
+  };
 
+  update(tabInfo);
   row.append(favicon, meta, pills);
+  row._update = update;
   return row;
+}
+
+function sameTabIdOrder(prevIds, nextTabs) {
+  if (!Array.isArray(prevIds) || prevIds.length !== nextTabs.length) return false;
+  for (let i = 0; i < prevIds.length; i += 1) {
+    if (prevIds[i] !== nextTabs[i].id) return false;
+  }
+  return true;
 }
 
 async function createSoundControlCard() {
@@ -495,6 +565,17 @@ async function createSoundControlCard() {
   let currentWindowId = null;
   let refreshTimer = null;
   let isDisposed = false;
+
+  let renderedActiveTabId = undefined;
+  let currentIdentityEl = null;
+  let currentEditorEl = null;
+
+  let renderedOtherIds = [];
+  let renderedOtherExpandedId = null;
+  let renderedOtherHeaderTitle = null;
+  let renderedOtherHeaderSummary = null;
+  let renderedOtherListEl = null;
+  let renderedOtherRowsById = new Map();
 
   const header = document.createElement('div');
   header.className = 'tool-header';
@@ -522,6 +603,191 @@ async function createSoundControlCard() {
 
   card.append(header, currentSection, otherSection);
 
+  const disposeCurrentEditor = () => {
+    currentEditorEl?._cleanup?.();
+    currentEditorEl = null;
+    currentIdentityEl = null;
+  };
+
+  const disposeOtherRowEditors = () => {
+    for (const rec of renderedOtherRowsById.values()) {
+      rec.editorEl?._cleanup?.();
+    }
+  };
+
+  const createOtherTabRow = (tabItem, activeTab, otherTabs, reuseFavicon) => {
+    let latestItem = { ...tabItem };
+    const isExpanded = expandedTabId === tabItem.id;
+    const itemEl = document.createElement('div');
+    itemEl.className = `audio-tab-item${isExpanded ? ' expanded' : ''}`;
+
+    const row = document.createElement('div');
+    row.className = 'audio-tab-row';
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
+    row.setAttribute('aria-expanded', String(isExpanded));
+
+    const favicon = reuseFavicon || createFaviconElement(tabItem.favIconUrl);
+
+    const info = document.createElement('div');
+    info.className = 'audio-tab-row-info';
+
+    const rowTop = document.createElement('div');
+    rowTop.className = 'audio-tab-row-top';
+
+    const rowTitle = document.createElement('span');
+    rowTitle.className = 'audio-tab-row-title';
+    rowTop.appendChild(rowTitle);
+
+    const rowSub = document.createElement('div');
+    rowSub.className = 'audio-tab-row-sub';
+
+    const domainSpan = document.createElement('span');
+    domainSpan.className = 'audio-tab-row-domain';
+
+    const subPillsWrap = document.createElement('span');
+    subPillsWrap.style.display = 'inline-flex';
+    subPillsWrap.style.alignItems = 'center';
+    subPillsWrap.style.gap = '4px';
+
+    rowSub.append(domainSpan, subPillsWrap);
+    info.append(rowTop, rowSub);
+
+    const right = document.createElement('div');
+    right.className = 'audio-tab-row-right';
+
+    const valuePill = document.createElement('span');
+
+    const quickResetBtn = document.createElement('button');
+    quickResetBtn.type = 'button';
+    quickResetBtn.className = 'mini-icon-btn';
+    quickResetBtn.innerHTML = RESET_SVG;
+    quickResetBtn.title = 'Reset back to 100%';
+    quickResetBtn.setAttribute('aria-label', 'Reset back to 100%');
+    quickResetBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await chrome.runtime.sendMessage({
+        type: 'SET_TAB_AUDIO',
+        tabId: latestItem.id,
+        volume: 100,
+        mono: false
+      });
+      scheduleRefresh(true);
+    });
+
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'mini-icon-btn';
+    jumpBtn.innerHTML = JUMP_SVG;
+    jumpBtn.title = 'Switch to this tab';
+    jumpBtn.setAttribute('aria-label', 'Switch to this tab');
+    jumpBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await chrome.tabs.update(latestItem.id, { active: true });
+      scheduleRefresh(true);
+    });
+
+    right.append(valuePill, quickResetBtn, jumpBtn);
+    row.append(favicon, info, right);
+
+    const toggleExpand = () => {
+      expandedTabId = expandedTabId === latestItem.id ? null : latestItem.id;
+      renderOverview();
+    };
+    row.addEventListener('click', toggleExpand);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleExpand();
+      }
+    });
+
+    itemEl.appendChild(row);
+
+    let editorEl = null;
+    if (isExpanded) {
+      const drawer = document.createElement('div');
+      drawer.className = 'audio-tab-drawer';
+
+      const otherRelevantForItem =
+        Boolean(activeTab && (activeTab.audible || activeTab.altered)) ||
+        otherTabs.some((t) => t.id !== tabItem.id && (t.audible || t.altered));
+
+      editorEl = createAudioEditorControls(tabItem, {
+        isCurrent: false,
+        hasOtherRelevantTabs: otherRelevantForItem,
+        onDraggingChange: (id, active) => {
+          draggingTabId = active ? id : null;
+        },
+        onChanged: () => scheduleRefresh(true)
+      });
+
+      const footer = document.createElement('div');
+      footer.className = 'drawer-footer-row';
+
+      const focusTabBtn = document.createElement('button');
+      focusTabBtn.type = 'button';
+      focusTabBtn.className = 'drawer-link-btn';
+      focusTabBtn.innerHTML = `${JUMP_SVG}<span>Switch to Tab</span>`;
+      focusTabBtn.addEventListener('click', async () => {
+        await chrome.tabs.update(latestItem.id, { active: true });
+        scheduleRefresh(true);
+      });
+
+      footer.appendChild(focusTabBtn);
+      drawer.append(editorEl, footer);
+      itemEl.appendChild(drawer);
+    }
+
+    let lastSubKey = null;
+    const update = (nextItem, nextHasOtherRelevant) => {
+      latestItem = { ...nextItem };
+      row.title = `${nextItem.title}\nClick to edit audio config`;
+      updateFaviconElement(favicon, nextItem.favIconUrl);
+      rowTitle.textContent = nextItem.title;
+      domainSpan.textContent = nextItem.domain;
+
+      const subKey = `${Boolean(nextItem.audible)}|${Boolean(nextItem.altered)}|${Boolean(nextItem.chromeMuted)}`;
+      if (subKey !== lastSubKey) {
+        lastSubKey = subKey;
+        subPillsWrap.replaceChildren();
+        if (nextItem.audible) {
+          subPillsWrap.appendChild(createPlayingPill());
+        } else if (nextItem.altered) {
+          const pausedPill = document.createElement('span');
+          pausedPill.className = 'state-pill altered';
+          pausedPill.textContent = 'Altered | Silent';
+          pausedPill.title = 'Audio paused - remains listed until reset to 100%';
+          subPillsWrap.appendChild(pausedPill);
+        }
+        if (nextItem.chromeMuted) {
+          subPillsWrap.appendChild(createMutedIconPill());
+        }
+      }
+
+      valuePill.className = 'row-value-pill';
+      if (nextItem.altered) {
+        valuePill.classList.add(
+          nextItem.volume === 0 ? 'muted' : nextItem.volume > 100 ? 'boosted' : 'altered'
+        );
+      }
+      valuePill.textContent = formatCompactValue(nextItem.volume, nextItem.mono);
+      quickResetBtn.hidden = !nextItem.altered;
+
+      if (editorEl) {
+        editorEl._updateState(nextItem, nextHasOtherRelevant);
+      }
+    };
+
+    update(
+      tabItem,
+      Boolean(activeTab && (activeTab.audible || activeTab.altered)) ||
+        otherTabs.some((t) => t.id !== tabItem.id && (t.audible || t.altered))
+    );
+
+    return { itemEl, favicon, editorEl, update };
+  };
+
   const renderOverview = async () => {
     if (isDisposed || draggingTabId !== null) return;
     if (card.querySelector('.volume-input-inline')) return;
@@ -543,40 +809,54 @@ async function createSoundControlCard() {
 
       resetAllBtn.hidden = alteredCount === 0 && soloOwnerTabId === null;
 
-      currentSection.replaceChildren();
+      const hasOtherRelevant = otherTabs.some((t) => t.audible || t.altered);
       if (!activeTab) {
-        const emptyCurrent = document.createElement('div');
-        emptyCurrent.className = 'other-pages-empty';
-        emptyCurrent.textContent = 'No active tab available.';
-        currentSection.appendChild(emptyCurrent);
+        if (renderedActiveTabId !== null) {
+          renderedActiveTabId = null;
+          disposeCurrentEditor();
+          currentSection.replaceChildren();
+          const emptyCurrent = document.createElement('div');
+          emptyCurrent.className = 'other-pages-empty';
+          emptyCurrent.textContent = 'No active tab available.';
+          currentSection.appendChild(emptyCurrent);
+        }
+      } else if (
+        renderedActiveTabId === activeTab.id &&
+        currentIdentityEl &&
+        currentEditorEl
+      ) {
+        currentIdentityEl._update(activeTab);
+        currentEditorEl._updateState(activeTab, hasOtherRelevant);
       } else {
-        const hasOtherRelevant = otherTabs.some((t) => t.audible || t.altered);
-        const identity = createCurrentTabIdentity(activeTab, {
-          onUnmuteChrome: async () => {
+        renderedActiveTabId = activeTab.id;
+        disposeCurrentEditor();
+        currentSection.replaceChildren();
+        currentIdentityEl = createCurrentTabIdentity(activeTab, {
+          onUnmuteChrome: async (targetTab) => {
             await chrome.runtime.sendMessage({
               type: 'TOGGLE_CHROME_MUTE',
-              tabId: activeTab.id,
+              tabId: targetTab.id,
               muted: false
             });
             scheduleRefresh(true);
           },
-          onResetCurrent: async () => {
+          onResetCurrent: async (targetTab) => {
             const tasks = [];
-            if (activeTab.altered) {
+            if (targetTab.altered) {
               tasks.push(
                 chrome.runtime.sendMessage({
                   type: 'SET_TAB_AUDIO',
-                  tabId: activeTab.id,
+                  tabId: targetTab.id,
                   volume: 100,
                   mono: false
                 })
               );
             }
-            if (activeTab.chromeMuted) {
+            if (targetTab.chromeMuted) {
               tasks.push(
                 chrome.runtime.sendMessage({
                   type: 'TOGGLE_CHROME_MUTE',
-                  tabId: activeTab.id,
+                  tabId: targetTab.id,
                   muted: false
                 })
               );
@@ -585,7 +865,7 @@ async function createSoundControlCard() {
             scheduleRefresh(true);
           }
         });
-        const editor = createAudioEditorControls(activeTab, {
+        currentEditorEl = createAudioEditorControls(activeTab, {
           isCurrent: true,
           hasOtherRelevantTabs: hasOtherRelevant,
           onDraggingChange: (id, active) => {
@@ -593,41 +873,46 @@ async function createSoundControlCard() {
           },
           onChanged: () => scheduleRefresh(true)
         });
-        currentSection.append(identity, editor);
+        currentSection.append(currentIdentityEl, currentEditorEl);
       }
-
-      otherSection.replaceChildren();
-      const otherHeader = document.createElement('div');
-      otherHeader.className = 'other-pages-header';
-
-      const otherTitle = document.createElement('span');
-      otherTitle.className = 'other-pages-title';
-      otherTitle.textContent = `Other Pages (${otherTabs.length})`;
 
       const summaryParts = [];
       const otherPlaying = otherTabs.filter((t) => t.audible).length;
       const otherAltered = otherTabs.filter((t) => t.altered).length;
       if (otherPlaying > 0) summaryParts.push(`${otherPlaying} playing`);
       if (otherAltered > 0) summaryParts.push(`${otherAltered} altered`);
-
-      const otherSummary = document.createElement('span');
-      otherSummary.className = 'other-pages-summary';
-      otherSummary.textContent =
+      const summaryText =
         summaryParts.length > 0
           ? summaryParts.join(' | ')
           : playingCount > 0
             ? 'Current playing'
             : '';
 
-      otherHeader.append(otherTitle, otherSummary);
-      otherSection.appendChild(otherHeader);
-
       if (otherTabs.length === 0) {
+        disposeOtherRowEditors();
+        renderedOtherRowsById.clear();
+        renderedOtherIds = [];
+        renderedOtherExpandedId = null;
+        renderedOtherListEl = null;
+        expandedTabId = null;
+
+        otherSection.replaceChildren();
+        const otherHeader = document.createElement('div');
+        otherHeader.className = 'other-pages-header';
+        const otherTitle = document.createElement('span');
+        otherTitle.className = 'other-pages-title';
+        otherTitle.textContent = 'Other Pages (0)';
+        const otherSummary = document.createElement('span');
+        otherSummary.className = 'other-pages-summary';
+        otherSummary.textContent = summaryText;
+        otherHeader.append(otherTitle, otherSummary);
+
         const empty = document.createElement('div');
         empty.className = 'other-pages-empty';
         empty.textContent = 'No other pages playing audio or altered.';
-        otherSection.appendChild(empty);
-        expandedTabId = null;
+        otherSection.append(otherHeader, empty);
+        renderedOtherHeaderTitle = otherTitle;
+        renderedOtherHeaderSummary = otherSummary;
         return;
       }
 
@@ -635,158 +920,64 @@ async function createSoundControlCard() {
         expandedTabId = null;
       }
 
+      if (
+        renderedOtherListEl &&
+        renderedOtherListEl.isConnected &&
+        renderedOtherExpandedId === expandedTabId &&
+        sameTabIdOrder(renderedOtherIds, otherTabs)
+      ) {
+        if (renderedOtherHeaderTitle) {
+          renderedOtherHeaderTitle.textContent = `Other Pages (${otherTabs.length})`;
+        }
+        if (renderedOtherHeaderSummary) {
+          renderedOtherHeaderSummary.textContent = summaryText;
+        }
+        for (const tabItem of otherTabs) {
+          const rec = renderedOtherRowsById.get(tabItem.id);
+          if (rec) {
+            const otherRelevantForItem =
+              Boolean(activeTab && (activeTab.audible || activeTab.altered)) ||
+              otherTabs.some((t) => t.id !== tabItem.id && (t.audible || t.altered));
+            rec.update(tabItem, otherRelevantForItem);
+          }
+        }
+        return;
+      }
+
+      const prevScrollTop = renderedOtherListEl?.isConnected ? renderedOtherListEl.scrollTop : 0;
+      const prevRowsById = renderedOtherRowsById;
+      disposeOtherRowEditors();
+
+      const nextRowsById = new Map();
+      const otherHeader = document.createElement('div');
+      otherHeader.className = 'other-pages-header';
+      const otherTitle = document.createElement('span');
+      otherTitle.className = 'other-pages-title';
+      otherTitle.textContent = `Other Pages (${otherTabs.length})`;
+      const otherSummary = document.createElement('span');
+      otherSummary.className = 'other-pages-summary';
+      otherSummary.textContent = summaryText;
+      otherHeader.append(otherTitle, otherSummary);
+
       const list = document.createElement('div');
       list.className = 'other-pages-list';
 
       for (const tabItem of otherTabs) {
-        const isExpanded = expandedTabId === tabItem.id;
-        const itemEl = document.createElement('div');
-        itemEl.className = `audio-tab-item${isExpanded ? ' expanded' : ''}`;
-
-        const row = document.createElement('div');
-        row.className = 'audio-tab-row';
-        row.setAttribute('role', 'button');
-        row.setAttribute('tabindex', '0');
-        row.setAttribute('aria-expanded', String(isExpanded));
-        row.title = `${tabItem.title}\nClick to edit audio config`;
-
-        const favicon = createFaviconElement(tabItem.favIconUrl);
-
-        const info = document.createElement('div');
-        info.className = 'audio-tab-row-info';
-
-        const rowTop = document.createElement('div');
-        rowTop.className = 'audio-tab-row-top';
-
-        const rowTitle = document.createElement('span');
-        rowTitle.className = 'audio-tab-row-title';
-        rowTitle.textContent = tabItem.title;
-        rowTop.appendChild(rowTitle);
-
-        const rowSub = document.createElement('div');
-        rowSub.className = 'audio-tab-row-sub';
-
-        const domainSpan = document.createElement('span');
-        domainSpan.className = 'audio-tab-row-domain';
-        domainSpan.textContent = tabItem.domain;
-        rowSub.appendChild(domainSpan);
-
-        if (tabItem.audible) {
-          rowSub.appendChild(createPlayingPill());
-        } else if (tabItem.altered) {
-          const pausedPill = document.createElement('span');
-          pausedPill.className = 'state-pill altered';
-          pausedPill.textContent = 'Altered | Silent';
-          pausedPill.title = 'Audio paused - remains listed until reset to 100%';
-          rowSub.appendChild(pausedPill);
-        }
-
-        if (tabItem.chromeMuted) {
-          rowSub.appendChild(createMutedIconPill());
-        }
-
-        info.append(rowTop, rowSub);
-
-        const right = document.createElement('div');
-        right.className = 'audio-tab-row-right';
-
-        const valuePill = document.createElement('span');
-        valuePill.className = 'row-value-pill';
-        if (tabItem.altered) {
-          valuePill.classList.add(
-            tabItem.volume === 0 ? 'muted' : tabItem.volume > 100 ? 'boosted' : 'altered'
-          );
-        }
-        valuePill.textContent = formatCompactValue(tabItem.volume, tabItem.mono);
-        right.appendChild(valuePill);
-
-        if (tabItem.altered) {
-          const quickResetBtn = document.createElement('button');
-          quickResetBtn.type = 'button';
-          quickResetBtn.className = 'mini-icon-btn';
-          quickResetBtn.innerHTML = RESET_SVG;
-          quickResetBtn.title = 'Reset back to 100%';
-          quickResetBtn.setAttribute('aria-label', 'Reset back to 100%');
-          quickResetBtn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            await chrome.runtime.sendMessage({
-              type: 'SET_TAB_AUDIO',
-              tabId: tabItem.id,
-              volume: 100,
-              mono: false
-            });
-            scheduleRefresh(true);
-          });
-          right.appendChild(quickResetBtn);
-        }
-
-        const jumpBtn = document.createElement('button');
-        jumpBtn.type = 'button';
-        jumpBtn.className = 'mini-icon-btn';
-        jumpBtn.innerHTML = JUMP_SVG;
-        jumpBtn.title = 'Switch to this tab';
-        jumpBtn.setAttribute('aria-label', 'Switch to this tab');
-        jumpBtn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await chrome.tabs.update(tabItem.id, { active: true });
-          scheduleRefresh(true);
-        });
-        right.appendChild(jumpBtn);
-
-        row.append(favicon, info, right);
-
-        const toggleExpand = () => {
-          expandedTabId = expandedTabId === tabItem.id ? null : tabItem.id;
-          renderOverview();
-        };
-        row.addEventListener('click', toggleExpand);
-        row.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            toggleExpand();
-          }
-        });
-
-        itemEl.appendChild(row);
-
-        if (isExpanded) {
-          const drawer = document.createElement('div');
-          drawer.className = 'audio-tab-drawer';
-
-          const otherRelevantForItem =
-            Boolean(activeTab && (activeTab.audible || activeTab.altered)) ||
-            otherTabs.some((t) => t.id !== tabItem.id && (t.audible || t.altered));
-
-          const editor = createAudioEditorControls(tabItem, {
-            isCurrent: false,
-            hasOtherRelevantTabs: otherRelevantForItem,
-            onDraggingChange: (id, active) => {
-              draggingTabId = active ? id : null;
-            },
-            onChanged: () => scheduleRefresh(true)
-          });
-
-          const footer = document.createElement('div');
-          footer.className = 'drawer-footer-row';
-
-          const focusTabBtn = document.createElement('button');
-          focusTabBtn.type = 'button';
-          focusTabBtn.className = 'drawer-link-btn';
-          focusTabBtn.innerHTML = `${JUMP_SVG}<span>Switch to Tab</span>`;
-          focusTabBtn.addEventListener('click', async () => {
-            await chrome.tabs.update(tabItem.id, { active: true });
-            scheduleRefresh(true);
-          });
-
-          footer.appendChild(focusTabBtn);
-          drawer.append(editor, footer);
-          itemEl.appendChild(drawer);
-        }
-
-        list.appendChild(itemEl);
+        const existingFav = prevRowsById.get(tabItem.id)?.favicon || null;
+        const rec = createOtherTabRow(tabItem, activeTab, otherTabs, existingFav);
+        nextRowsById.set(tabItem.id, rec);
+        list.appendChild(rec.itemEl);
       }
 
-      otherSection.appendChild(list);
+      otherSection.replaceChildren(otherHeader, list);
+      list.scrollTop = prevScrollTop;
+
+      renderedOtherHeaderTitle = otherTitle;
+      renderedOtherHeaderSummary = otherSummary;
+      renderedOtherListEl = list;
+      renderedOtherRowsById = nextRowsById;
+      renderedOtherIds = otherTabs.map((t) => t.id);
+      renderedOtherExpandedId = expandedTabId;
     } catch {
       // Ignore transient popup close or background wakeup errors.
     }
@@ -861,6 +1052,8 @@ async function createSoundControlCard() {
   const cleanup = () => {
     isDisposed = true;
     if (refreshTimer) clearTimeout(refreshTimer);
+    disposeCurrentEditor();
+    disposeOtherRowEditors();
     chrome.tabs.onUpdated.removeListener(onTabUpdated);
     chrome.tabs.onRemoved.removeListener(onTabRemoved);
     chrome.tabs.onCreated.removeListener(onTabCreated);
@@ -930,6 +1123,7 @@ async function createBingAutomateCard() {
 
   let currentRunning = false;
   let currentNextTurnAt = null;
+  let countdownTimer = null;
 
   const formatLastRun = (meta) => {
     if (!meta || !meta.lastRunAt) return 'Never';
@@ -957,6 +1151,16 @@ async function createBingAutomateCard() {
     waitInfo.value.textContent = `${secondsLeft}s`;
   };
 
+  const syncCountdownTimer = () => {
+    const shouldTick = currentRunning && typeof currentNextTurnAt === 'number';
+    if (shouldTick && !countdownTimer) {
+      countdownTimer = setInterval(updateCountdownUi, 1000);
+    } else if (!shouldTick && countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  };
+
   const syncRuntimeUi = async () => {
     const data = await chrome.storage.local.get([
       'bingAutomationRuntime',
@@ -981,6 +1185,7 @@ async function createBingAutomateCard() {
       : 'Off';
     lastRunInfo.value.textContent = formatLastRun(meta);
     updateCountdownUi();
+    syncCountdownTimer();
 
     toggleBtn.className = running
       ? 'quick-btn danger-active automation-btn'
@@ -1014,8 +1219,6 @@ async function createBingAutomateCard() {
   };
   chrome.storage.onChanged.addListener(onStorageChanged);
 
-  const countdownTimer = setInterval(updateCountdownUi, 1000);
-
   actions.append(toggleBtn, rewardsBtn);
   card.append(header, infoGrid, actions);
   await syncRuntimeUi();
@@ -1023,7 +1226,10 @@ async function createBingAutomateCard() {
   return {
     card,
     cleanup: () => {
-      clearInterval(countdownTimer);
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
       chrome.storage.onChanged.removeListener(onStorageChanged);
     }
   };
@@ -1080,36 +1286,42 @@ async function renderPopupTools() {
   };
 
   const builtCleanups = [];
-  try {
-    for (const toolId of visibleToolIds) {
-      const createCard = toolFactories[toolId];
-      if (!createCard) continue;
+  const entries = visibleToolIds
+    .map((toolId) => ({
+      toolId,
+      targetCol: popupColumns[toolId] === 2 ? col2El : col1El,
+      createCard: toolFactories[toolId]
+    }))
+    .filter((entry) => typeof entry.createCard === 'function');
 
-      const targetCol = popupColumns[toolId] === 2 ? col2El : col1El;
-      if (popupColumns[toolId] === 2) {
-        hasColumn2Tools = true;
-      }
+  hasColumn2Tools = entries.some((entry) => entry.targetCol === col2El);
 
-      const { card, cleanup } = await createCard();
-      if (generation !== renderGeneration) {
-        if (typeof cleanup === 'function') {
-          cleanup();
-        }
-        for (const builtCleanup of builtCleanups) {
-          builtCleanup();
-        }
-        return;
+  const settled = await Promise.allSettled(entries.map((entry) => entry.createCard()));
+  let firstError = null;
+
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled') {
+      if (typeof outcome.value?.cleanup === 'function') {
+        builtCleanups.push(outcome.value.cleanup);
       }
-      if (typeof cleanup === 'function') {
-        builtCleanups.push(cleanup);
-      }
-      targetCol.appendChild(card);
+    } else if (!firstError) {
+      firstError = outcome.reason;
     }
-  } catch (err) {
+  }
+
+  if (generation !== renderGeneration || firstError) {
     for (const builtCleanup of builtCleanups) {
       builtCleanup();
     }
-    throw err;
+    if (firstError) throw firstError;
+    return;
+  }
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const outcome = settled[i];
+    if (outcome.status === 'fulfilled' && outcome.value?.card) {
+      entries[i].targetCol.appendChild(outcome.value.card);
+    }
   }
 
   activeToolCleanups.push(...builtCleanups);

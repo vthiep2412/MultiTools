@@ -88,23 +88,23 @@
   }
 
   function handleKeyDown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isEditableEvent(event)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 
     const isShort = location.pathname.startsWith('/shorts/');
     const isWatch = location.pathname.startsWith('/watch');
+    if (!isShort && !isWatch) return;
     if (isShort && !state.youtubeShortControl) return;
     if (isWatch && !state.youtubeVideoControl) return;
-    if (!isShort && !isWatch) return;
 
     const isSpaceToggle = isShort && event.code === 'Space';
     const key = String(event.key || '').toLowerCase();
     const isBack = key === 'a' || event.key === 'ArrowLeft';
     const isForward = key === 'd' || event.key === 'ArrowRight';
-    const isStepBack = event.key === ',' && !event.shiftKey;
-    const isStepForward = event.key === '.' && !event.shiftKey;
+    const isStepBack = event.key === ',';
+    const isStepForward = event.key === '.';
 
     if (!isSpaceToggle && !isBack && !isForward && !isStepBack && !isStepForward) return;
+    if (isEditableEvent(event)) return;
 
     const video = getTargetVideo(isShort);
     if (!video) return;
@@ -142,7 +142,15 @@
   }
 
   function handleKeyUp(event) {
-    if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (
+      event.code !== 'Space' ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
     if (!state.youtubeShortControl || !location.pathname.startsWith('/shorts/')) return;
     if (isEditableEvent(event)) return;
 

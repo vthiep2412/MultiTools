@@ -408,6 +408,15 @@
     const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
     const origPutImageData = CanvasRenderingContext2D.prototype.putImageData;
 
+    const releaseCanvas = (c) => {
+      try {
+        c.width = 0;
+        c.height = 0;
+      } catch {
+        // Ignore cleanup errors.
+      }
+    };
+
     const makeFarbledCanvasClone = (sourceCanvas) => {
       const width = sourceCanvas.width;
       const height = sourceCanvas.height;
@@ -415,8 +424,11 @@
       const clone = origCreateElement.call(document, 'canvas');
       clone.width = width;
       clone.height = height;
-      const cloneCtx = origGetContext2d.call(clone, '2d');
-      if (!cloneCtx) return null;
+      const cloneCtx = origGetContext2d.call(clone, '2d', { willReadFrequently: true });
+      if (!cloneCtx) {
+        releaseCanvas(clone);
+        return null;
+      }
       cloneCtx.drawImage(sourceCanvas, 0, 0);
       const imageData = origGetImageData.call(cloneCtx, 0, 0, width, height);
       perturbBuffer(imageData.data, width, height);
@@ -438,11 +450,14 @@
 
     patchMethod(HTMLCanvasElement.prototype, 'toDataURL', (orig) => ({
       toDataURL(type, quality) {
+        let clone = null;
         try {
-          const clone = makeFarbledCanvasClone(this);
+          clone = makeFarbledCanvasClone(this);
           if (clone) return orig.call(clone, type, quality);
         } catch {
           // Tainted canvas or non-2D failure: fall back to native call.
+        } finally {
+          if (clone) releaseCanvas(clone);
         }
         return orig.call(this, type, quality);
       }
@@ -450,11 +465,25 @@
 
     patchMethod(HTMLCanvasElement.prototype, 'toBlob', (orig) => ({
       toBlob(callback, type, quality) {
-        try {
-          const clone = makeFarbledCanvasClone(this);
-          if (clone) return orig.call(clone, callback, type, quality);
-        } catch {
-          // Fall back to native call.
+        if (typeof callback === 'function') {
+          let clone = null;
+          try {
+            clone = makeFarbledCanvasClone(this);
+            if (clone) {
+              return orig.call(
+                clone,
+                (blob) => {
+                  releaseCanvas(clone);
+                  callback(blob);
+                },
+                type,
+                quality
+              );
+            }
+          } catch {
+            if (clone) releaseCanvas(clone);
+            // Fall back to native call.
+          }
         }
         return orig.call(this, callback, type, quality);
       }
@@ -463,20 +492,23 @@
     if (typeof OffscreenCanvas !== 'undefined') {
       patchMethod(OffscreenCanvas.prototype, 'convertToBlob', (orig) => ({
         async convertToBlob(options) {
+          let clone = null;
           try {
             if (this.width > 0 && this.height > 0 && typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
-              const clone = new OffscreenCanvas(this.width, this.height);
-              const ctx = clone.getContext('2d');
+              clone = new OffscreenCanvas(this.width, this.height);
+              const ctx = clone.getContext('2d', { willReadFrequently: true });
               if (ctx) {
                 ctx.drawImage(this, 0, 0);
                 const img = ctx.getImageData(0, 0, this.width, this.height);
                 perturbBuffer(img.data, this.width, this.height);
                 ctx.putImageData(img, 0, 0);
-                return orig.call(clone, options);
+                return await orig.call(clone, options);
               }
             }
           } catch {
             // Fall back to native call.
+          } finally {
+            if (clone) releaseCanvas(clone);
           }
           return orig.call(this, options);
         }
@@ -545,19 +577,41 @@
         .filter(Boolean);
     };
 
+    const fontSetCache = new WeakMap();
+    const getLoadedPageFonts = (fontSet) => {
+      const size = fontSet.size;
+      const status = fontSet.status;
+      const cached = fontSetCache.get(fontSet);
+      if (cached && cached.size === size && cached.status === status) {
+        return cached.fonts;
+      }
+      if (!cached && typeof fontSet.addEventListener === 'function') {
+        try {
+          fontSet.addEventListener('loadingdone', () => fontSetCache.delete(fontSet));
+        } catch {
+          // Ignore if addEventListener is unavailable.
+        }
+      }
+      const loadedPageFonts = new Set();
+      for (const face of fontSet) {
+        if (face && face.status === 'loaded' && face.family) {
+          loadedPageFonts.add(face.family.replace(/['"]/g, '').trim().toLowerCase());
+        }
+      }
+      fontSetCache.set(fontSet, { size, status, fonts: loadedPageFonts });
+      return loadedPageFonts;
+    };
+
     patchMethod(FontFaceSet.prototype, 'check', (orig) => ({
       check(font, text) {
         const families = extractFamilyNames(font);
-        const loadedPageFonts = new Set();
-        for (const face of this) {
-          if (face && face.status === 'loaded' && face.family) {
-            loadedPageFonts.add(face.family.replace(/['"]/g, '').trim().toLowerCase());
-          }
+        if (families.some((name) => SAFE_FONTS.has(name))) {
+          return orig.call(this, font, text);
         }
-        const allowed = families.some(
-          (name) => SAFE_FONTS.has(name) || loadedPageFonts.has(name)
-        );
-        if (!allowed) return false;
+        const loadedPageFonts = getLoadedPageFonts(this);
+        if (!families.some((name) => loadedPageFonts.has(name))) {
+          return false;
+        }
         return orig.call(this, font, text);
       }
     }).check);

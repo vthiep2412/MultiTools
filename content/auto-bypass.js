@@ -55,15 +55,23 @@
     window.location.replace(buildRemovePaywallUrl(targetUrl));
   }
 
-  function findMatchingSelector(selectors) {
-    for (const sel of selectors) {
-      try {
-        if (document.querySelector(sel)) return sel;
-      } catch {
-        // Ignore invalid selector edge cases.
+  const strongSelectorGroup = STRONG_BLOCK_SELECTORS.join(', ');
+  const aggressiveSelectorGroup = AGGRESSIVE_BLOCK_SELECTORS.join(', ');
+
+  function findFirstMatchingGroup(groupStr, fallbackSelectors) {
+    if (!groupStr) return '';
+    try {
+      return document.querySelector(groupStr) ? fallbackSelectors[0] || groupStr : '';
+    } catch {
+      for (const sel of fallbackSelectors) {
+        try {
+          if (document.querySelector(sel)) return sel;
+        } catch {
+          // Ignore invalid selector edge cases.
+        }
       }
+      return '';
     }
-    return '';
   }
 
   function isDarkTheme() {
@@ -229,14 +237,15 @@
         if (!enabled || redirected || isBypassExcludedUrl(window.location.href)) return;
         if (isIgnoredBypassHost(window.location.hostname, ignoredDomains)) return;
 
-        const textLength = (document.body ? document.body.innerText : '').trim().length;
         const articleMounted = Boolean(
           document.querySelector(
             'article, main, [role="main"], .post-content, .article-content, .entry-content, .story-body'
           )
         );
+        if (articleMounted) return;
 
-        if (textLength < 300 && !articleMounted) {
+        const textLength = (document.body ? document.body.innerText : '').trim().length;
+        if (textLength < 300) {
           redirectToBypass(window.location.href);
         }
       }, 2500);
@@ -263,10 +272,31 @@
       return;
     }
 
-    const matchedStrongSelector = findMatchingSelector(STRONG_BLOCK_SELECTORS);
+    const titleDecision = classifyBypassPage({
+      url: currentUrl,
+      title: document.title,
+      matchedStrongSelector: '',
+      matchedAggressiveSelector: ''
+    });
+
+    if (titleDecision.action === 'redirect') {
+      redirectToBypass(currentUrl);
+      return;
+    }
+    if (titleDecision.action === 'banner') {
+      showBypassBanner(titleDecision.reason);
+      return;
+    }
+
+    const matchedStrongSelector = findFirstMatchingGroup(
+      strongSelectorGroup,
+      STRONG_BLOCK_SELECTORS
+    );
     const matchedAggressiveSelector = matchedStrongSelector
       ? matchedStrongSelector
-      : findMatchingSelector(AGGRESSIVE_BLOCK_SELECTORS);
+      : titleDecision.isListed
+        ? findFirstMatchingGroup(aggressiveSelectorGroup, AGGRESSIVE_BLOCK_SELECTORS)
+        : '';
 
     const decision = classifyBypassPage({
       url: currentUrl,

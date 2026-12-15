@@ -23,14 +23,19 @@
   styleEl.textContent = `
     .box {
       position: fixed;
+      top: 0;
+      left: 0;
       border: 1.5px solid #4f8cff;
       background: rgba(79, 140, 255, 0.14);
       border-radius: 3px;
       pointer-events: none;
+      will-change: transform;
       display: none;
     }
     .hud {
       position: fixed;
+      top: 0;
+      left: 0;
       max-width: 280px;
       padding: 8px 10px;
       border-radius: 8px;
@@ -40,6 +45,7 @@
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
       font: 12px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       pointer-events: none;
+      will-change: transform;
       display: none;
     }
     .hud-head {
@@ -189,60 +195,93 @@
     };
   }
 
-  function positionHud(rect) {
-    const margin = 10;
-    const hudRect = hudEl.getBoundingClientRect();
-    let top = rect.bottom + margin;
-    if (top + hudRect.height > window.innerHeight - margin) {
-      top = Math.max(margin, rect.top - hudRect.height - margin);
-    }
-    let left = rect.left;
-    if (left + hudRect.width > window.innerWidth - margin) {
-      left = Math.max(margin, window.innerWidth - hudRect.width - margin);
-    }
-    hudEl.style.top = `${Math.max(margin, top)}px`;
-    hudEl.style.left = `${Math.max(margin, left)}px`;
-  }
-
-  function renderHud(metrics, rect) {
-    boxEl.style.display = 'block';
-    boxEl.style.top = `${rect.top}px`;
-    boxEl.style.left = `${rect.left}px`;
-    boxEl.style.width = `${rect.width}px`;
-    boxEl.style.height = `${rect.height}px`;
-
-    hudEl.replaceChildren();
+  function createHudSkeleton() {
     const head = doc.createElement('div');
     head.className = 'hud-head';
-    head.textContent = `${metrics.tagLabel} · ${metrics.fontWeight}`;
 
-    const addRow = (k, v) => {
+    const makeRow = (label) => {
       const row = doc.createElement('div');
       row.className = 'hud-row';
       const key = doc.createElement('span');
-      key.textContent = k;
+      key.textContent = label;
       const val = doc.createElement('span');
       val.className = 'hud-val';
-      val.textContent = v;
       row.append(key, val);
-      hudEl.appendChild(row);
+      return { row, val };
     };
 
-    hudEl.appendChild(head);
-    addRow('Size / Line', `${metrics.fontSize} / ${metrics.lineHeight}`);
-    addRow('Padding', metrics.padding);
-    addRow('Color', `${metrics.textColorHex} (${metrics.contrastLabel})`);
+    const sizeRow = makeRow('Size / Line');
+    const paddingRow = makeRow('Padding');
+    const colorRow = makeRow('Color');
 
     const hint = doc.createElement('div');
     hint.className = 'hud-hint';
     hint.textContent = 'Click to save to popup · Esc to cancel';
-    hudEl.appendChild(hint);
 
+    hudEl.append(head, sizeRow.row, paddingRow.row, colorRow.row, hint);
+    return {
+      head,
+      sizeVal: sizeRow.val,
+      paddingVal: paddingRow.val,
+      colorVal: colorRow.val
+    };
+  }
+
+  const hudNodes = createHudSkeleton();
+  let lastBoxW = -1;
+  let lastBoxH = -1;
+  let lastHudW = 0;
+  let lastHudH = 0;
+  let pendingMoveTarget = null;
+  let moveRafId = 0;
+
+  function positionHud(rect) {
+    const margin = 10;
+    const hudW = lastHudW || 220;
+    const hudH = lastHudH || 90;
+    let top = rect.bottom + margin;
+    if (top + hudH > window.innerHeight - margin) {
+      top = Math.max(margin, rect.top - hudH - margin);
+    }
+    let left = rect.left;
+    if (left + hudW > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - hudW - margin);
+    }
+    hudEl.style.transform = `translate3d(${Math.round(Math.max(margin, left))}px, ${Math.round(Math.max(margin, top))}px, 0)`;
+  }
+
+  function updateHudText(metrics) {
+    hudNodes.head.textContent = `${metrics.tagLabel} · ${metrics.fontWeight}`;
+    hudNodes.sizeVal.textContent = `${metrics.fontSize} / ${metrics.lineHeight}`;
+    hudNodes.paddingVal.textContent = metrics.padding;
+    hudNodes.colorVal.textContent = `${metrics.textColorHex} (${metrics.contrastLabel})`;
+    hudEl.style.display = 'block';
+    const hudRect = hudEl.getBoundingClientRect();
+    lastHudW = hudRect.width;
+    lastHudH = hudRect.height;
+  }
+
+  function positionOverlay(rect) {
+    boxEl.style.display = 'block';
+    boxEl.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
+    if (lastBoxW !== rect.width) {
+      lastBoxW = rect.width;
+      boxEl.style.width = `${rect.width}px`;
+    }
+    if (lastBoxH !== rect.height) {
+      lastBoxH = rect.height;
+      boxEl.style.height = `${rect.height}px`;
+    }
     hudEl.style.display = 'block';
     positionHud(rect);
   }
 
   function cleanup() {
+    if (moveRafId) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = 0;
+    }
+    pendingMoveTarget = null;
     ac.abort();
     host.remove();
     if (globalThis[INSPECTOR_CLEANUP_SYM] === cleanup) {
@@ -251,17 +290,34 @@
   }
   globalThis[INSPECTOR_CLEANUP_SYM] = cleanup;
 
+  function flushMouseMove() {
+    moveRafId = 0;
+    const target = pendingMoveTarget;
+    pendingMoveTarget = null;
+    if (!target || !target.isConnected || target === host || target.nodeType !== 1) return;
+
+    const targetChanged = target !== currentTarget;
+    if (targetChanged) {
+      currentTarget = target;
+      currentMetrics = computeMetrics(target);
+    }
+    if (!currentMetrics) return;
+
+    const rect = target.getBoundingClientRect();
+    if (targetChanged) {
+      updateHudText(currentMetrics);
+    }
+    positionOverlay(rect);
+  }
+
   doc.addEventListener(
     'mousemove',
     (e) => {
       const target = e.target;
       if (!target || target === host || target.nodeType !== 1) return;
-      if (target !== currentTarget) {
-        currentTarget = target;
-        currentMetrics = computeMetrics(target);
-      }
-      if (currentMetrics) {
-        renderHud(currentMetrics, target.getBoundingClientRect());
+      pendingMoveTarget = target;
+      if (!moveRafId) {
+        moveRafId = requestAnimationFrame(flushMouseMove);
       }
     },
     { capture: true, passive: true, signal }

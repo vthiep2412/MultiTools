@@ -281,36 +281,42 @@
     return maskAsNative(
       ({
         postMessage(message, targetOriginOrOptions) {
-          const args = Array.from(arguments);
           const mode = flags.postMessageMode;
+          if (mode !== 'silent' && mode !== 'modal') {
+            return nativeFn.apply(this, arguments);
+          }
+
           const targetOrigin =
             typeof targetOriginOrOptions === 'string'
               ? targetOriginOrOptions
               : targetOriginOrOptions?.targetOrigin;
 
-          if ((mode === 'silent' || mode === 'modal') && targetOrigin === '*') {
-            try {
-              const result = redactTokensInValue(message);
-              if (result.changed) {
-                if (mode === 'silent') {
-                  const redactedArgs = args.slice();
-                  redactedArgs[0] = result.value;
-                  return nativeFn.apply(this, redactedArgs);
-                }
-                const targetWin = this;
-                requestUserDecision({
-                  kind: 'postmessage',
-                  preview: result.preview
-                }).then((allow) => {
-                  if (allow) {
-                    nativeFn.apply(targetWin, args);
-                  }
-                });
-                return;
+          if (targetOrigin !== '*') {
+            return nativeFn.apply(this, arguments);
+          }
+
+          const args = Array.from(arguments);
+          try {
+            const result = redactTokensInValue(message);
+            if (result.changed) {
+              if (mode === 'silent') {
+                const redactedArgs = args.slice();
+                redactedArgs[0] = result.value;
+                return nativeFn.apply(this, redactedArgs);
               }
-            } catch {
-              // If inspection fails on exotic objects, fall through to native.
+              const targetWin = this;
+              requestUserDecision({
+                kind: 'postmessage',
+                preview: result.preview
+              }).then((allow) => {
+                if (allow) {
+                  nativeFn.apply(targetWin, args);
+                }
+              });
+              return;
             }
+          } catch {
+            // If inspection fails on exotic objects, fall through to native.
           }
 
           return nativeFn.apply(this, args);
@@ -367,10 +373,20 @@
   if (flags.reverseTabnab) {
     try {
       if (window.opener && document.referrer && isCrossOriginUrl(document.referrer)) {
-        Object.defineProperty(window, 'opener', {
-          get: () => null,
-          configurable: true
-        });
+        const openerDesc = Object.getOwnPropertyDescriptor(
+          {
+            get opener() {
+              return null;
+            }
+          },
+          'opener'
+        );
+        if (openerDesc?.get) {
+          Object.defineProperty(window, 'opener', {
+            get: maskAsNative(openerDesc.get, 'get opener'),
+            configurable: true
+          });
+        }
       }
     } catch {
       // Ignore if window.opener cannot be redefined.
