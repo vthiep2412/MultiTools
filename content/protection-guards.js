@@ -1288,6 +1288,22 @@
     }
   }
 
+  function scheduleBlobEval() {
+    if (blobRafId || blobGuardBypassed || (blobOverlayHost && document.contains(blobOverlayHost))) {
+      return;
+    }
+    blobRafId = requestAnimationFrame(() => {
+      blobRafId = 0;
+      evaluateBlobDataOverlay();
+    });
+  }
+
+  function ensureBlobObserver() {
+    if (blobObserver || !document.documentElement) return;
+    blobObserver = new MutationObserver(scheduleBlobEval);
+    blobObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
   function removeBlobOverlay() {
     stopBlobObserver();
     if (blobOverlayHost) {
@@ -1305,7 +1321,10 @@
       stopBlobObserver();
       return;
     }
-    if (!pageHasCredentialFields()) return;
+    if (!pageHasCredentialFields()) {
+      ensureBlobObserver();
+      return;
+    }
 
     stopBlobObserver();
     const p = getUiPalette();
@@ -1392,20 +1411,8 @@
   }
 
   if (isBlobOrDataPage()) {
-    const scheduleBlobEval = () => {
-      if (blobRafId || blobGuardBypassed || (blobOverlayHost && document.contains(blobOverlayHost))) {
-        return;
-      }
-      blobRafId = requestAnimationFrame(() => {
-        blobRafId = 0;
-        evaluateBlobDataOverlay();
-      });
-    };
     document.addEventListener('DOMContentLoaded', scheduleBlobEval, { once: true });
-    if (document.documentElement) {
-      blobObserver = new MutationObserver(scheduleBlobEval);
-      blobObserver.observe(document.documentElement, { childList: true, subtree: true });
-    }
+    ensureBlobObserver();
   }
 
   // --- Guard #4: Click-Time Link Swap (Hover Spoofing) Guard ---

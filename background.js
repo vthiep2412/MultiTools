@@ -51,6 +51,7 @@ const DEBUG_FROZEN_TABS_KEY = 'debugFrozenTabIds';
 
 let offscreenCreating = null;
 let offscreenKnownOpen = null;
+let offscreenEpoch = 0;
 let qolSyncQueue = Promise.resolve();
 let protectionSyncQueue = Promise.resolve();
 let bingSyncQueue = Promise.resolve();
@@ -73,7 +74,19 @@ let soloStateLoaded = false;
 let soloStateLoadPromise = null;
 
 let cachedBingRunning = null;
+let bingRunningEpoch = 0;
 let bingRunningLoadPromise = null;
+
+function setCachedBingRunning(running) {
+  bingRunningEpoch += 1;
+  cachedBingRunning = Boolean(running);
+  return cachedBingRunning;
+}
+
+function setOffscreenKnownOpen(value) {
+  offscreenEpoch += 1;
+  offscreenKnownOpen = value;
+}
 let cachedBingTabs = null;
 let bingTabsLoadPromise = null;
 
@@ -205,12 +218,24 @@ function isAlteredAudio(config) {
 
 async function hasOffscreenDocument() {
   if (offscreenKnownOpen !== null) return offscreenKnownOpen;
+  if (offscreenCreating) {
+    try {
+      await offscreenCreating;
+    } catch {
+      // Ignore failed concurrent creation and fall back to context discovery.
+    }
+    if (offscreenKnownOpen !== null) return offscreenKnownOpen;
+  }
+  const epoch = offscreenEpoch;
   const contexts = await chrome.runtime.getContexts({
     contextTypes: ['OFFSCREEN_DOCUMENT'],
     documentUrls: [chrome.runtime.getURL(OFFSCREEN_PATH)]
   });
-  offscreenKnownOpen = contexts.length > 0;
-  return offscreenKnownOpen;
+  if (epoch === offscreenEpoch) {
+    offscreenKnownOpen = contexts.length > 0;
+    return offscreenKnownOpen;
+  }
+  return offscreenKnownOpen !== null ? offscreenKnownOpen : contexts.length > 0;
 }
 
 async function ensureOffscreenDocument() {
@@ -228,7 +253,7 @@ async function ensureOffscreenDocument() {
 
   try {
     await offscreenCreating;
-    offscreenKnownOpen = true;
+    setOffscreenKnownOpen(true);
   } finally {
     offscreenCreating = null;
   }
@@ -407,7 +432,7 @@ async function syncCapturedTabGain(tabId, explicitMuted) {
       mono: cfg.mono
     })
     .catch(() => {
-      offscreenKnownOpen = null;
+      setOffscreenKnownOpen(null);
     });
 }
 
@@ -436,10 +461,10 @@ async function stopOffscreenCapture(tabId) {
     });
     if (res?.ok && res.remaining === 0) {
       await chrome.offscreen.closeDocument();
-      offscreenKnownOpen = false;
+      setOffscreenKnownOpen(false);
     }
   } catch {
-    offscreenKnownOpen = null;
+    setOffscreenKnownOpen(null);
   }
 }
 
@@ -490,7 +515,7 @@ async function setTabAudio(tabId, partialConfig) {
           mono: next.mono
         })
         .catch(() => {
-          offscreenKnownOpen = null;
+          setOffscreenKnownOpen(null);
           return null;
         });
 
@@ -2291,7 +2316,7 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
     }
 
     if (!enabled) {
-      cachedBingRunning = false;
+      setCachedBingRunning(false);
       await chrome.storage.local.set({
         bingAutomationRuntime: { running: false, searches: [], tabsToClose: [] }
       });
@@ -2348,15 +2373,24 @@ function enqueueBingTabsOp(fn) {
 async function ensureBingRunningCached() {
   if (cachedBingRunning !== null) return cachedBingRunning;
   if (!bingRunningLoadPromise) {
-    bingRunningLoadPromise = chrome.storage.local
+    const epoch = bingRunningEpoch;
+    const loadPromise = chrome.storage.local
       .get('bingAutomationRuntime')
       .then((localData) => {
-        cachedBingRunning = Boolean(localData.bingAutomationRuntime?.running);
-        return cachedBingRunning;
+        if (epoch === bingRunningEpoch) {
+          cachedBingRunning = Boolean(localData.bingAutomationRuntime?.running);
+          return cachedBingRunning;
+        }
+        return cachedBingRunning !== null
+          ? cachedBingRunning
+          : Boolean(localData.bingAutomationRuntime?.running);
       })
       .finally(() => {
-        bingRunningLoadPromise = null;
+        if (bingRunningLoadPromise === loadPromise) {
+          bingRunningLoadPromise = null;
+        }
       });
+    bingRunningLoadPromise = loadPromise;
   }
   return bingRunningLoadPromise;
 }
@@ -2490,7 +2524,7 @@ async function runBingAutomation(source = 'manual') {
   await enqueueBingAutomationSync({ afterScheduledRun: source === 'scheduled' });
   await clearAllBingAutomationTabs();
   const startedAt = Date.now();
-  cachedBingRunning = true;
+  setCachedBingRunning(true);
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: true,
@@ -2547,7 +2581,7 @@ async function runBingAutomation(source = 'manual') {
 
 async function stopBingAutomation() {
   await clearAllBingAutomationTabs();
-  cachedBingRunning = false;
+  setCachedBingRunning(false);
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: false,
@@ -2582,7 +2616,7 @@ async function runBingPageTest(page) {
   const tabsToClose = state.automation.bing.autoCloseWhenDone
     ? [{ url: targetUrl, timeout: jitterAutomationMs(5000, 500) }]
     : [];
-  cachedBingRunning = true;
+  setCachedBingRunning(true);
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: true,
@@ -2728,7 +2762,7 @@ async function checkMissedBingSchedule() {
   if (now.getTime() < todayTarget.getTime()) return;
 
   const localData = await chrome.storage.local.get(['bingAutomationMeta', 'bingAutomationRuntime']);
-  cachedBingRunning = Boolean(localData.bingAutomationRuntime?.running);
+  setCachedBingRunning(localData.bingAutomationRuntime?.running);
   if (localData.bingAutomationRuntime?.running) return;
   const lastRunAt = Number(localData.bingAutomationMeta?.lastRunAt || 0);
   if (lastRunAt >= todayTarget.getTime() - 60_000) return;
@@ -2767,7 +2801,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
 
   if (changes.bingAutomationRuntime) {
-    cachedBingRunning = Boolean(changes.bingAutomationRuntime.newValue?.running);
+    setCachedBingRunning(changes.bingAutomationRuntime.newValue?.running);
   }
 
   const hasSettingsChange = Object.keys(changes).some((key) => !NON_SETTINGS_STORAGE_KEYS.has(key));
