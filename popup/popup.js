@@ -1159,6 +1159,7 @@ async function createBingAutomateCard() {
   let currentNextTurnAt = null;
   let countdownTimer = null;
   let lastSavedMaxSearches = 32;
+  let isSliderEditing = false;
 
   const formatLastRun = (meta) => {
     if (!meta || !meta.lastRunAt) return 'Never';
@@ -1223,11 +1224,11 @@ async function createBingAutomateCard() {
     const parsedMax = Math.round(Number(bingCfg.maxSearches ?? 32));
     const maxSearches = Number.isFinite(parsedMax) ? Math.max(3, Math.min(50, parsedMax)) : 32;
     lastSavedMaxSearches = maxSearches;
-    maxSearchesSlider.value = String(maxSearches);
-    if (document.activeElement !== maxSearchesInput) {
+    if (!isSliderEditing && document.activeElement !== maxSearchesInput) {
+      maxSearchesSlider.value = String(maxSearches);
       maxSearchesInput.value = String(maxSearches);
+      syncRangeFill(maxSearchesSlider);
     }
-    syncRangeFill(maxSearchesSlider);
 
     updateCountdownUi();
     syncCountdownTimer();
@@ -1254,13 +1255,23 @@ async function createBingAutomateCard() {
     }
   };
 
+  maxSearchesSlider.addEventListener('pointerdown', () => {
+    isSliderEditing = true;
+  });
+
   maxSearchesSlider.addEventListener('input', () => {
+    isSliderEditing = true;
     maxSearchesInput.value = maxSearchesSlider.value;
     syncRangeFill(maxSearchesSlider);
   });
 
   maxSearchesSlider.addEventListener('change', () => {
+    isSliderEditing = false;
     commitMaxSearches(maxSearchesSlider.value);
+  });
+
+  maxSearchesSlider.addEventListener('blur', () => {
+    isSliderEditing = false;
   });
 
   maxSearchesInput.addEventListener('input', () => {

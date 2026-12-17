@@ -458,6 +458,9 @@
         tabsToClose: [],
         nextTurnAt: null,
         restAtRemaining: [],
+        startedAt: null,
+        searchDone: false,
+        rewardsActive: false,
         devTestPage: null
       };
     }
@@ -468,11 +471,15 @@
       tabsToClose: Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [],
       nextTurnAt: typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null,
       restAtRemaining: Array.isArray(rt.restAtRemaining) ? rt.restAtRemaining : [],
+      startedAt: typeof rt.startedAt === 'number' ? rt.startedAt : null,
+      searchDone: Boolean(rt.searchDone),
+      rewardsActive: Boolean(rt.rewardsActive),
       devTestPage: rt.devTestPage ?? null
     };
   }
 
   let runtimeSaveQueue = Promise.resolve();
+  let currentRunStartedAt = null;
 
   function enqueueRuntimeOp(fn) {
     const next = runtimeSaveQueue.then(fn, fn);
@@ -480,35 +487,24 @@
     return next;
   }
 
-  function saveRuntime(patch) {
+  function updateRuntimeForRun(updater, expectedStartedAt = currentRunStartedAt) {
     return enqueueRuntimeOp(async () => {
       const current = await getRuntime();
-      const next = { ...current, ...patch };
+      if (
+        !current.running ||
+        (expectedStartedAt !== null && current.startedAt !== expectedStartedAt)
+      ) {
+        return null;
+      }
+      const next = updater(current);
+      if (!next) return null;
       await chrome.storage.local.set({ bingAutomationRuntime: next });
       return next;
     });
   }
 
-  function addTabToClose(url, timeout = jitterMs(5000)) {
-    if (!url) return Promise.resolve();
-    return enqueueRuntimeOp(async () => {
-      const current = await getRuntime();
-      const tabsToClose = [...current.tabsToClose, { url, timeout }];
-      const next = { ...current, tabsToClose };
-      await chrome.storage.local.set({ bingAutomationRuntime: next });
-      return next;
-    });
-  }
-
-  function removeTabToClose(url) {
-    if (!url) return Promise.resolve();
-    return enqueueRuntimeOp(async () => {
-      const current = await getRuntime();
-      const tabsToClose = current.tabsToClose.filter((tab) => tab.url !== url);
-      const next = { ...current, tabsToClose };
-      await chrome.storage.local.set({ bingAutomationRuntime: next });
-      return next;
-    });
+  function saveRuntime(patch, expectedStartedAt = currentRunStartedAt) {
+    return updateRuntimeForRun((current) => ({ ...current, ...patch }), expectedStartedAt);
   }
 
   function waitForElements(selectors, callback, maxWaitMs = jitterMs(5000, 300), startedAt = Date.now()) {
@@ -537,9 +533,9 @@
         url,
         active: false
       });
-      return Boolean(res?.ok);
+      return res?.ok && typeof res.tabId === 'number' ? res.tabId : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -571,6 +567,15 @@
       ? initialRuntime.fallbackQueries
       : [];
     const seen = new Set();
+    try {
+      const seedParam = new URL(location.href).searchParams.get('q') || '';
+      const cleanSeed = sanitizeAsciiQuery(seedParam);
+      if (cleanSeed) {
+        seen.add(cleanSeed.toLowerCase());
+      }
+    } catch {
+      // Ignore URL parse errors.
+    }
     const searches = [];
 
     for (const raw of [...relatedCandidates, ...fallbackCandidates]) {
@@ -584,7 +589,7 @@
     }
 
     if (searches.length === 0) {
-      await saveRuntime({ running: false, searches: [] });
+      await saveRuntime({ running: false, searchDone: true, rewardsActive: false, searches: [] });
       return;
     }
 
@@ -593,21 +598,29 @@
       searches: [],
       tabsToClose: [],
       nextTurnAt: null,
-      restAtRemaining: []
+      restAtRemaining: [],
+      searchDone: false,
+      rewardsActive: false
     });
 
     if (config.autoBingEarnPage) {
       const earnUrl = 'https://rewards.bing.com/earn';
-      if (config.autoCloseWhenDone) {
-        await addTabToClose(earnUrl);
-      }
-      const opened = await openBackgroundTab(earnUrl);
-      if (!opened) {
-        if (config.autoCloseWhenDone) {
-          await removeTabToClose(earnUrl);
-        }
+      await saveRuntime({ rewardsActive: true });
+      const earnTabId = await openBackgroundTab(earnUrl);
+      if (earnTabId === null) {
+        await saveRuntime({ rewardsActive: false });
         console.warn('[Multitools] Failed to open Bing Rewards earn tab.');
       } else {
+        if (config.autoCloseWhenDone) {
+          await updateRuntimeForRun((current) => ({
+            ...current,
+            rewardsActive: true,
+            tabsToClose: [
+              ...current.tabsToClose,
+              { url: earnUrl, timeout: jitterMs(5000), tabId: earnTabId }
+            ]
+          }));
+        }
         await sleepTracked(jitterMs(2000, 400));
         if (aborted) return;
       }
@@ -649,11 +662,13 @@
     const runtime = data.bingAutomationRuntime;
 
     if (!config?.enabled || !runtime?.running) return;
+    currentRunStartedAt = typeof runtime.startedAt === 'number' ? runtime.startedAt : null;
 
     const roleRes = await chrome.runtime
       .sendMessage({ type: 'GET_BING_AUTOMATION_TAB_ROLE' })
       .catch(() => null);
     const tabRole = roleRes?.ok ? roleRes.role : null;
+    const currentTabId = typeof roleRes?.tabId === 'number' ? roleRes.tabId : null;
     if (!tabRole) return;
 
     const href = window.location.href;
@@ -682,18 +697,32 @@
         const searches = Array.isArray(runtime.searches) ? [...runtime.searches] : [];
         if (searches.length === 0) {
           if (!config.autoCloseWhenDone) {
-            await saveRuntime({ running: false, nextTurnAt: null });
+            await updateRuntimeForRun((current) => {
+              const shouldStop = !current.rewardsActive && current.tabsToClose.length === 0;
+              return {
+                ...current,
+                searchDone: true,
+                nextTurnAt: null,
+                ...(shouldStop ? { running: false, devTestPage: null } : {})
+              };
+            });
             return;
           }
           await saveRuntime({ nextTurnAt: Date.now() + jitterMs(5000, 500) });
           await sleepTracked(jitterMs(5000, 500));
           if (aborted) return;
-          const finalRuntime = await getRuntime();
-          if (finalRuntime.searches.length === 0 && finalRuntime.tabsToClose.length === 0) {
-            await saveRuntime({ running: false, nextTurnAt: null, devTestPage: null });
-          } else {
-            await saveRuntime({ nextTurnAt: null });
-          }
+          await updateRuntimeForRun((current) => {
+            const shouldStop =
+              !current.rewardsActive &&
+              current.searches.length === 0 &&
+              current.tabsToClose.length === 0;
+            return {
+              ...current,
+              searchDone: true,
+              nextTurnAt: null,
+              ...(shouldStop ? { running: false, devTestPage: null } : {})
+            };
+          });
           await closeCurrentTab();
           return;
         }
@@ -771,8 +800,8 @@
           if (aborted) return;
 
           if (searches.length === 0 && config.openPointBreakdown) {
-            const opened = await openBackgroundTab('https://rewards.bing.com/earn');
-            if (!opened) {
+            const breakdownTabId = await openBackgroundTab('https://rewards.bing.com/earn');
+            if (breakdownTabId === null) {
               console.warn('[Multitools] Failed to open Bing Rewards point breakdown tab.');
             }
           }
@@ -1066,12 +1095,20 @@
 
     if (config.autoCloseWhenDone) {
       const latestRuntime = await getRuntime();
-      const tabToClose = latestRuntime.tabsToClose.find(
-        (tab) =>
+      const matchesRewardsTabEntry = (tab) => {
+        if (tab.tabId != null && currentTabId !== null) {
+          return tab.tabId === currentTabId;
+        }
+        if (tab.tabId != null) {
+          return false;
+        }
+        return (
           href === tab.url ||
           (tab.url.startsWith('https://rewards.bing.com/') &&
             `${location.origin}${location.pathname}` === tab.url)
-      );
+        );
+      };
+      const tabToClose = latestRuntime.tabsToClose.find(matchesRewardsTabEntry);
 
       if (tabToClose) {
         await saveRuntime({ nextTurnAt: Date.now() + tabToClose.timeout });
@@ -1083,43 +1120,81 @@
           config.autoBingEarnPage &&
           runtime.devTestPage !== 'earn'
         ) {
-          await enqueueRuntimeOp(async () => {
-            const current = await getRuntime();
-            const remainingTabs = current.tabsToClose.filter((tab) => tab.url !== tabToClose.url);
-            const next = {
+          const updated = await updateRuntimeForRun((current) => {
+            const remainingTabs = current.tabsToClose.filter((tab) =>
+              tabToClose.tabId != null
+                ? tab.tabId !== tabToClose.tabId
+                : tab.url !== tabToClose.url
+            );
+            return {
               ...current,
+              rewardsActive: true,
               tabsToClose: [
                 ...remainingTabs,
-                { url: 'https://rewards.bing.com/dashboard', timeout: jitterMs(5000) }
+                {
+                  url: 'https://rewards.bing.com/dashboard',
+                  timeout: jitterMs(5000),
+                  ...(currentTabId !== null ? { tabId: currentTabId } : {})
+                }
               ],
               nextTurnAt: null
             };
-            await chrome.storage.local.set({ bingAutomationRuntime: next });
-            return next;
           });
-          window.open('/dashboard', '_self');
+          if (updated) {
+            window.open('/dashboard', '_self');
+          }
           return;
         }
 
-        await enqueueRuntimeOp(async () => {
-          const current = await getRuntime();
-          const remainingTabs = current.tabsToClose.filter((tab) => tab.url !== tabToClose.url);
-          const shouldStop = current.searches.length === 0 && remainingTabs.length === 0;
-          const next = {
+        await updateRuntimeForRun((current) => {
+          const remainingTabs = current.tabsToClose.filter((tab) =>
+            tabToClose.tabId != null
+              ? tab.tabId !== tabToClose.tabId
+              : tab.url !== tabToClose.url
+          );
+          const anyRewardsLeft = remainingTabs.some((tab) =>
+            String(tab?.url || '').startsWith('https://rewards.bing.com/')
+          );
+          const shouldStop =
+            !anyRewardsLeft &&
+            Boolean(current.searchDone) &&
+            current.searches.length === 0 &&
+            remainingTabs.length === 0;
+          return {
             ...current,
+            rewardsActive: anyRewardsLeft,
             tabsToClose: remainingTabs,
             nextTurnAt: null,
             ...(shouldStop ? { running: false, devTestPage: null } : {})
           };
-          await chrome.storage.local.set({ bingAutomationRuntime: next });
-          return next;
         });
         await closeCurrentTab();
       }
-    } else if (isRewardPage && runtime.devTestPage) {
+    } else if (
+      tabRole === 'rewards' &&
+      isRewardPage &&
+      (config.autoBingEarnPage || Boolean(runtime.devTestPage))
+    ) {
       await rewardCardsPromise;
       if (!aborted) {
-        await saveRuntime({ running: false, nextTurnAt: null, devTestPage: null });
+        if (runtime.devTestPage) {
+          await saveRuntime({
+            running: false,
+            rewardsActive: false,
+            nextTurnAt: null,
+            devTestPage: null
+          });
+        } else {
+          await updateRuntimeForRun((current) => {
+            const shouldStop = Boolean(current.searchDone) && current.tabsToClose.length === 0;
+            return {
+              ...current,
+              rewardsActive: false,
+              nextTurnAt: null,
+              ...(shouldStop ? { running: false, devTestPage: null } : {})
+            };
+          });
+        }
       }
     }
   }
