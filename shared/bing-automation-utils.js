@@ -292,15 +292,26 @@ export function getScheduleJitterMs(rng = Math.random) {
  */
 export function getNextJitteredAlarmTimestamp(
   scheduleTime,
-  { nowMs = Date.now(), minAfterNowMs = 0, jitterMs, rng = Math.random } = {}
+  {
+    nowMs = Date.now(),
+    minAfterNowMs = 0,
+    jitterMs,
+    skipToday = false,
+    rng = Math.random
+  } = {}
 ) {
   const [hh, mm] = String(scheduleTime || '09:00').split(':').map(Number);
+  const hours = Number.isFinite(hh) ? hh : 9;
+  const minutes = Number.isFinite(mm) ? mm : 0;
   const target = new Date(nowMs);
-  target.setHours(Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0, 0);
-  const offset = typeof jitterMs === 'number' ? jitterMs : getScheduleJitterMs(rng);
-  let timestamp = target.getTime() + offset;
-  while (timestamp <= nowMs + minAfterNowMs) {
-    timestamp += 24 * 60 * 60 * 1000;
+  if (skipToday) {
+    target.setDate(target.getDate() + 1);
   }
-  return timestamp;
+  target.setHours(hours, minutes, 0, 0);
+  const offset = typeof jitterMs === 'number' ? jitterMs : getScheduleJitterMs(rng);
+  while (target.getTime() + offset <= nowMs + minAfterNowMs) {
+    target.setDate(target.getDate() + 1);
+    target.setHours(hours, minutes, 0, 0);
+  }
+  return target.getTime() + offset;
 }

@@ -113,6 +113,16 @@ describe('bing-automation-utils', () => {
     });
     const nextDayExpected = new Date(2026, 5, 11, 8, 55, 0, 0).getTime();
     expect(nextDay).toBe(nextDayExpected);
+
+    const firedEarlyNow = new Date(2026, 5, 10, 8, 50, 5, 0).getTime();
+    const afterScheduled = getNextJitteredAlarmTimestamp('09:00', {
+      nowMs: firedEarlyNow,
+      minAfterNowMs: 60_000,
+      jitterMs: -6 * 60_000,
+      skipToday: true
+    });
+    const afterScheduledExpected = new Date(2026, 5, 11, 8, 54, 0, 0).getTime();
+    expect(afterScheduled).toBe(afterScheduledExpected);
   });
 
   test('URL validators accept Bing/Rewards HTTP(S) and reject unsafe protocols', () => {

@@ -2306,7 +2306,8 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
     if (enabled && bing?.scheduleEnabled) {
       await chrome.alarms.create(BING_AUTOMATE_ALARM, {
         when: getNextJitteredAlarmTimestamp(bing.scheduleTime, {
-          minAfterNowMs: runAfterScheduled ? 60_000 : 0
+          minAfterNowMs: runAfterScheduled ? 60_000 : 0,
+          skipToday: runAfterScheduled
         }),
         periodInMinutes: 1440
       });
@@ -2537,12 +2538,46 @@ function removeTrackedBingTab(tabId) {
   return enqueueBingTabsOp(async () => {
     const tabs = await getBingAutomationTabs();
     const key = String(tabId);
-    if (!tabs.ownerTabs[key] && !tabs.childTabIds.includes(tabId)) return;
+    const removedRole = tabs.ownerTabs[key];
+    if (!removedRole && !tabs.childTabIds.includes(tabId)) return;
     delete tabs.ownerTabs[key];
-    await saveBingAutomationTabs({
+    const nextTabs = {
       ownerTabs: tabs.ownerTabs,
       childTabIds: tabs.childTabIds.filter((id) => id !== tabId)
-    });
+    };
+    await saveBingAutomationTabs(nextTabs);
+
+    if (
+      removedRole === 'rewards' &&
+      !Object.values(nextTabs.ownerTabs).includes('rewards')
+    ) {
+      const localData = await chrome.storage.local.get('bingAutomationRuntime');
+      const rt = localData.bingAutomationRuntime;
+      if (rt && rt.running) {
+        const prevTabsToClose = Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [];
+        const remainingTabsToClose = prevTabsToClose.filter(
+          (entry) => !String(entry?.url || '').startsWith('https://rewards.bing.com/')
+        );
+        const remainingSearches = Array.isArray(rt.searches) ? rt.searches : [];
+        const noOwnersLeft = Object.keys(nextTabs.ownerTabs).length === 0;
+        const shouldStop =
+          remainingSearches.length === 0 &&
+          remainingTabsToClose.length === 0 &&
+          noOwnersLeft;
+        if (shouldStop || remainingTabsToClose.length !== prevTabsToClose.length) {
+          if (shouldStop) {
+            setCachedBingRunning(false);
+          }
+          await chrome.storage.local.set({
+            bingAutomationRuntime: {
+              ...rt,
+              tabsToClose: remainingTabsToClose,
+              ...(shouldStop ? { running: false, nextTurnAt: null, devTestPage: null } : {})
+            }
+          });
+        }
+      }
+    }
   });
 }
 

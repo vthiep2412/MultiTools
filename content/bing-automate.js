@@ -7,6 +7,22 @@
   const activeTimeouts = new Set();
   const activeObservers = new Set();
   const activeFrameHosts = new Set();
+  const abortCallbacks = new Set();
+
+  function onAbort(fn) {
+    if (aborted) {
+      try {
+        fn();
+      } catch {
+        // Ignore abort callback errors.
+      }
+      return () => {};
+    }
+    abortCallbacks.add(fn);
+    return () => {
+      abortCallbacks.delete(fn);
+    };
+  }
 
   function trackTimeout(fn, ms) {
     const id = setTimeout(() => {
@@ -28,11 +44,24 @@
         resolve();
         return;
       }
-      trackTimeout(resolve, ms);
+      let settled = false;
+      let offAbort = () => {};
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        offAbort();
+        resolve();
+      };
+      const id = trackTimeout(finish, ms);
+      offAbort = onAbort(() => {
+        clearTrackedTimeout(id);
+        finish();
+      });
     });
   }
 
   function abortAutomation() {
+    if (aborted) return;
     aborted = true;
     for (const id of activeTimeouts) {
       clearTimeout(id);
@@ -42,6 +71,14 @@
       observer.disconnect();
     }
     activeObservers.clear();
+    for (const cb of Array.from(abortCallbacks)) {
+      abortCallbacks.delete(cb);
+      try {
+        cb();
+      } catch {
+        // Ignore abort callback errors.
+      }
+    }
     for (const host of activeFrameHosts) {
       try {
         host.remove();
@@ -191,6 +228,7 @@
       }
 
       const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
       iframe.referrerPolicy = 'strict-origin-when-cross-origin';
       iframe.style.cssText =
         'position:fixed;width:1280px;height:800px;left:-100vw;top:0;border:0;opacity:0;pointer-events:none;';
@@ -201,10 +239,12 @@
       let cleaned = false;
       let loadTimer = null;
       let dwellTimer = null;
+      let offAbort = () => {};
 
       const cleanup = (didLoad) => {
         if (cleaned) return;
         cleaned = true;
+        offAbort();
         if (loadTimer !== null) clearTrackedTimeout(loadTimer);
         if (dwellTimer !== null) clearTrackedTimeout(dwellTimer);
         iframe.removeEventListener('load', onLoad);
@@ -218,9 +258,14 @@
       };
 
       const startDwell = () => {
+        if (cleaned) return;
         if (loadTimer !== null) {
           clearTrackedTimeout(loadTimer);
           loadTimer = null;
+        }
+        if (dwellTimer !== null) {
+          clearTrackedTimeout(dwellTimer);
+          dwellTimer = null;
         }
         if (aborted) {
           cleanup(false);
@@ -230,6 +275,7 @@
       };
 
       const onLoad = () => startDwell();
+      offAbort = onAbort(() => cleanup(false));
       iframe.addEventListener('load', onLoad, { once: true });
       loadTimer = trackTimeout(startDwell, jitterMs(4500, 500));
       iframe.src = targetUrl;
@@ -383,10 +429,21 @@
     await sleepTracked(skewedRandomInt(300, 850));
     if (aborted) return;
 
-    if (typeof form.requestSubmit === 'function') {
-      form.requestSubmit();
-    } else {
-      form.submit();
+    const startHref = location.href;
+    try {
+      if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+      } else {
+        form.submit();
+      }
+    } catch {
+      window.location.assign(buildSearchUrl(cleanTerm));
+      return;
+    }
+
+    await sleepTracked(jitterMs(3500, 400));
+    if (!aborted && location.href === startHref) {
+      window.location.assign(buildSearchUrl(cleanTerm));
     }
   }
 
@@ -443,6 +500,17 @@
     });
   }
 
+  function removeTabToClose(url) {
+    if (!url) return Promise.resolve();
+    return enqueueRuntimeOp(async () => {
+      const current = await getRuntime();
+      const tabsToClose = current.tabsToClose.filter((tab) => tab.url !== url);
+      const next = { ...current, tabsToClose };
+      await chrome.storage.local.set({ bingAutomationRuntime: next });
+      return next;
+    });
+  }
+
   function waitForElements(selectors, callback, maxWaitMs = jitterMs(5000, 300), startedAt = Date.now()) {
     if (aborted) return;
     if (selectors == null) {
@@ -464,13 +532,14 @@
 
   async function openBackgroundTab(url) {
     try {
-      await chrome.runtime.sendMessage({
+      const res = await chrome.runtime.sendMessage({
         type: 'OPEN_AUTOMATION_TAB',
         url,
         active: false
       });
+      return Boolean(res?.ok);
     } catch {
-      // Ignore if background rejected the request.
+      return false;
     }
   }
 
@@ -528,19 +597,45 @@
     });
 
     if (config.autoBingEarnPage) {
+      const earnUrl = 'https://rewards.bing.com/earn';
       if (config.autoCloseWhenDone) {
-        await addTabToClose('https://rewards.bing.com/earn');
+        await addTabToClose(earnUrl);
       }
-      await openBackgroundTab('https://rewards.bing.com/earn');
-      await sleepTracked(jitterMs(2000, 400));
-      if (aborted) return;
+      const opened = await openBackgroundTab(earnUrl);
+      if (!opened) {
+        if (config.autoCloseWhenDone) {
+          await removeTabToClose(earnUrl);
+        }
+        console.warn('[Multitools] Failed to open Bing Rewards earn tab.');
+      } else {
+        await sleepTracked(jitterMs(2000, 400));
+        if (aborted) return;
+      }
     }
 
     const nextSearchTerm = searches.pop();
     const restAtRemaining = buildRestCheckpoints(searches.length, config);
     await saveRuntime({ searches, restAtRemaining });
 
-    await chrome.runtime.sendMessage({ type: 'MARK_BING_SEED_DONE' }).catch(() => {});
+    let seedMarkedDone = false;
+    for (let attempt = 0; attempt < 2 && !aborted; attempt += 1) {
+      try {
+        const res = await chrome.runtime.sendMessage({ type: 'MARK_BING_SEED_DONE' });
+        if (res?.ok) {
+          seedMarkedDone = true;
+          break;
+        }
+      } catch {
+        // Retry once before aborting navigation.
+      }
+      if (attempt === 0 && !aborted) {
+        await sleepTracked(150);
+      }
+    }
+    if (!seedMarkedDone) {
+      await saveRuntime({ running: false, nextTurnAt: null });
+      return;
+    }
 
     const useHumanTyping = config.humanTyping === undefined ? true : Boolean(config.humanTyping);
     if (!aborted && nextSearchTerm) {
@@ -676,7 +771,10 @@
           if (aborted) return;
 
           if (searches.length === 0 && config.openPointBreakdown) {
-            await openBackgroundTab('https://rewards.bing.com/earn');
+            const opened = await openBackgroundTab('https://rewards.bing.com/earn');
+            if (!opened) {
+              console.warn('[Multitools] Failed to open Bing Rewards point breakdown tab.');
+            }
           }
 
           await saveRuntime({ searches, nextTurnAt: null });
@@ -856,6 +954,27 @@
 
           if (card.tagName === 'A' && href && sameOrigin) {
             await openUrlInStealthFrame(href, skewedRandomInt(5000, 8500));
+          } else if (card.tagName === 'A') {
+            const rawTarget = (card.getAttribute('target') || '').trim().toLowerCase();
+            const needsBlankTarget =
+              !rawTarget || rawTarget === '_self' || rawTarget === '_parent' || rawTarget === '_top';
+            const hadTarget = card.hasAttribute('target');
+            const prevTarget = card.getAttribute('target');
+            if (needsBlankTarget) {
+              card.setAttribute('target', '_blank');
+            }
+            try {
+              card.click();
+            } finally {
+              if (needsBlankTarget) {
+                if (hadTarget && prevTarget !== null) {
+                  card.setAttribute('target', prevTarget);
+                } else {
+                  card.removeAttribute('target');
+                }
+              }
+            }
+            await sleepTracked(skewedRandomInt(2500, 4500));
           } else {
             card.click();
             await sleepTracked(skewedRandomInt(2500, 4500));
@@ -886,7 +1005,15 @@
 
       const clickCards = () =>
         new Promise((resolve) => {
-          trackTimeout(async () => {
+          if (aborted) {
+            resolve();
+            return;
+          }
+          let started = false;
+          let offAbort = () => {};
+          const timerId = trackTimeout(async () => {
+            started = true;
+            offAbort();
             try {
               if (aborted) return;
               const clickedUrls = new Set();
@@ -904,19 +1031,36 @@
               resolve();
             }
           }, jitterMs(1500, 300));
+          offAbort = onAbort(() => {
+            if (!started) {
+              clearTrackedTimeout(timerId);
+              resolve();
+            }
+          });
         });
 
       rewardCardsPromise =
         document.readyState === 'complete'
           ? clickCards()
           : new Promise((resolve) => {
-              window.addEventListener(
-                'load',
-                () => {
-                  clickCards().then(resolve);
-                },
-                { once: true }
-              );
+              if (aborted) {
+                resolve();
+                return;
+              }
+              let offAbort = () => {};
+              const onReadyLoad = () => {
+                offAbort();
+                if (aborted) {
+                  resolve();
+                  return;
+                }
+                clickCards().then(resolve);
+              };
+              offAbort = onAbort(() => {
+                window.removeEventListener('load', onReadyLoad);
+                resolve();
+              });
+              window.addEventListener('load', onReadyLoad, { once: true });
             });
     }
 
@@ -930,36 +1074,47 @@
       );
 
       if (tabToClose) {
-        const remainingTabs = latestRuntime.tabsToClose.filter(
-          (tab) => tab.url !== tabToClose.url
-        );
-        await saveRuntime({
-          tabsToClose: remainingTabs,
-          nextTurnAt: Date.now() + tabToClose.timeout
+        await saveRuntime({ nextTurnAt: Date.now() + tabToClose.timeout });
+        await Promise.all([rewardCardsPromise, sleepTracked(tabToClose.timeout)]);
+        if (aborted) return;
+
+        if (
+          location.href.includes('rewards.bing.com/earn') &&
+          config.autoBingEarnPage &&
+          runtime.devTestPage !== 'earn'
+        ) {
+          await enqueueRuntimeOp(async () => {
+            const current = await getRuntime();
+            const remainingTabs = current.tabsToClose.filter((tab) => tab.url !== tabToClose.url);
+            const next = {
+              ...current,
+              tabsToClose: [
+                ...remainingTabs,
+                { url: 'https://rewards.bing.com/dashboard', timeout: jitterMs(5000) }
+              ],
+              nextTurnAt: null
+            };
+            await chrome.storage.local.set({ bingAutomationRuntime: next });
+            return next;
+          });
+          window.open('/dashboard', '_self');
+          return;
+        }
+
+        await enqueueRuntimeOp(async () => {
+          const current = await getRuntime();
+          const remainingTabs = current.tabsToClose.filter((tab) => tab.url !== tabToClose.url);
+          const shouldStop = current.searches.length === 0 && remainingTabs.length === 0;
+          const next = {
+            ...current,
+            tabsToClose: remainingTabs,
+            nextTurnAt: null,
+            ...(shouldStop ? { running: false, devTestPage: null } : {})
+          };
+          await chrome.storage.local.set({ bingAutomationRuntime: next });
+          return next;
         });
-
-        trackTimeout(async () => {
-          await rewardCardsPromise;
-          if (aborted) return;
-          if (
-            location.href.includes('rewards.bing.com/earn') &&
-            config.autoBingEarnPage &&
-            runtime.devTestPage !== 'earn'
-          ) {
-            await addTabToClose('https://rewards.bing.com/dashboard', jitterMs(5000));
-            await saveRuntime({ nextTurnAt: null });
-            window.open('/dashboard', '_self');
-            return;
-          }
-
-          const finalRuntime = await getRuntime();
-          if (finalRuntime.searches.length === 0 && finalRuntime.tabsToClose.length === 0) {
-            await saveRuntime({ running: false, nextTurnAt: null, devTestPage: null });
-          } else {
-            await saveRuntime({ nextTurnAt: null });
-          }
-          await closeCurrentTab();
-        }, tabToClose.timeout);
+        await closeCurrentTab();
       }
     } else if (isRewardPage && runtime.devTestPage) {
       await rewardCardsPromise;
