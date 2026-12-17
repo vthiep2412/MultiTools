@@ -2,6 +2,7 @@ import {
   TOOL_BY_ID,
   getState,
   initThemeController,
+  saveState,
   setThemeToggleContent,
   syncRangeFill
 } from '../shared/tools-registry.js';
@@ -1108,6 +1109,39 @@ async function createBingAutomateCard() {
     lastRunInfo.item
   );
 
+  const sliderRow = document.createElement('div');
+  sliderRow.className = 'automation-slider-row';
+
+  const sliderTop = document.createElement('div');
+  sliderTop.className = 'automation-slider-top';
+
+  const sliderLabel = document.createElement('span');
+  sliderLabel.className = 'automation-slider-label';
+  sliderLabel.textContent = 'Max Searches';
+
+  const maxSearchesInput = document.createElement('input');
+  maxSearchesInput.type = 'number';
+  maxSearchesInput.className = 'automation-slider-input';
+  maxSearchesInput.min = '3';
+  maxSearchesInput.max = '50';
+  maxSearchesInput.step = '1';
+  maxSearchesInput.value = '32';
+  maxSearchesInput.inputMode = 'numeric';
+  maxSearchesInput.setAttribute('aria-label', 'Max Searches amount');
+
+  sliderTop.append(sliderLabel, maxSearchesInput);
+
+  const maxSearchesSlider = document.createElement('input');
+  maxSearchesSlider.type = 'range';
+  maxSearchesSlider.className = 'mt-range automation-max-slider';
+  maxSearchesSlider.min = '3';
+  maxSearchesSlider.max = '50';
+  maxSearchesSlider.step = '1';
+  maxSearchesSlider.value = '32';
+  maxSearchesSlider.setAttribute('aria-label', 'Max Searches');
+
+  sliderRow.append(sliderTop, maxSearchesSlider);
+
   const actions = document.createElement('div');
   actions.className = 'automation-actions';
 
@@ -1124,6 +1158,7 @@ async function createBingAutomateCard() {
   let currentRunning = false;
   let currentNextTurnAt = null;
   let countdownTimer = null;
+  let lastSavedMaxSearches = 32;
 
   const formatLastRun = (meta) => {
     if (!meta || !meta.lastRunAt) return 'Never';
@@ -1184,6 +1219,16 @@ async function createBingAutomateCard() {
       ? `Daily ${bingCfg.scheduleTime || '09:00'}`
       : 'Off';
     lastRunInfo.value.textContent = formatLastRun(meta);
+
+    const parsedMax = Math.round(Number(bingCfg.maxSearches ?? 32));
+    const maxSearches = Number.isFinite(parsedMax) ? Math.max(3, Math.min(50, parsedMax)) : 32;
+    lastSavedMaxSearches = maxSearches;
+    maxSearchesSlider.value = String(maxSearches);
+    if (document.activeElement !== maxSearchesInput) {
+      maxSearchesInput.value = String(maxSearches);
+    }
+    syncRangeFill(maxSearchesSlider);
+
     updateCountdownUi();
     syncCountdownTimer();
 
@@ -1193,6 +1238,61 @@ async function createBingAutomateCard() {
     toggleBtn.textContent = running ? 'Stop Automation' : 'Run Automation';
     toggleBtn.disabled = false;
   };
+
+  const commitMaxSearches = async (rawValue) => {
+    const trimmed = String(rawValue ?? '').trim();
+    const parsed = trimmed === '' ? NaN : Math.round(Number(trimmed));
+    const clamped = Number.isFinite(parsed)
+      ? Math.max(3, Math.min(50, parsed))
+      : lastSavedMaxSearches;
+    maxSearchesSlider.value = String(clamped);
+    maxSearchesInput.value = String(clamped);
+    syncRangeFill(maxSearchesSlider);
+    if (clamped !== lastSavedMaxSearches) {
+      lastSavedMaxSearches = clamped;
+      await saveState({ automation: { bing: { maxSearches: clamped } } });
+    }
+  };
+
+  maxSearchesSlider.addEventListener('input', () => {
+    maxSearchesInput.value = maxSearchesSlider.value;
+    syncRangeFill(maxSearchesSlider);
+  });
+
+  maxSearchesSlider.addEventListener('change', () => {
+    commitMaxSearches(maxSearchesSlider.value);
+  });
+
+  maxSearchesInput.addEventListener('input', () => {
+    const trimmed = maxSearchesInput.value.trim();
+    if (!trimmed) return;
+    const parsed = Math.round(Number(trimmed));
+    if (Number.isFinite(parsed) && parsed >= 3 && parsed <= 50) {
+      maxSearchesSlider.value = String(parsed);
+      syncRangeFill(maxSearchesSlider);
+    }
+  });
+
+  maxSearchesInput.addEventListener('change', () => {
+    commitMaxSearches(maxSearchesInput.value);
+  });
+
+  maxSearchesInput.addEventListener('blur', () => {
+    commitMaxSearches(maxSearchesInput.value);
+  });
+
+  maxSearchesInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      maxSearchesInput.blur();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      maxSearchesInput.value = String(lastSavedMaxSearches);
+      maxSearchesSlider.value = String(lastSavedMaxSearches);
+      syncRangeFill(maxSearchesSlider);
+      maxSearchesInput.blur();
+    }
+  });
 
   toggleBtn.addEventListener('click', async () => {
     toggleBtn.disabled = true;
@@ -1220,7 +1320,7 @@ async function createBingAutomateCard() {
   chrome.storage.onChanged.addListener(onStorageChanged);
 
   actions.append(toggleBtn, rewardsBtn);
-  card.append(header, infoGrid, actions);
+  card.append(header, infoGrid, sliderRow, actions);
   await syncRuntimeUi();
 
   return {

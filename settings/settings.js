@@ -108,8 +108,6 @@ const bingAutoSettingsGroup = document.getElementById('bingAutoSettingsGroup');
 const bingAutoScheduleToggle = document.getElementById('bingAutoScheduleToggle');
 const bingAutoScheduleBox = document.getElementById('bingAutoScheduleBox');
 const bingAutoScheduleTime = document.getElementById('bingAutoScheduleTime');
-const bingMaxSearchesSlider = document.getElementById('bingMaxSearchesSlider');
-const bingMaxSearchesValue = document.getElementById('bingMaxSearchesValue');
 const bingTimeoutMinSlider = document.getElementById('bingTimeoutMinSlider');
 const bingTimeoutMaxSlider = document.getElementById('bingTimeoutMaxSlider');
 const bingTimeoutRangeValue = document.getElementById('bingTimeoutRangeValue');
@@ -126,6 +124,8 @@ const bingRestCountRangeValue = document.getElementById('bingRestCountRangeValue
 const bingRestCountRangeFill = document.getElementById('bingRestCountRangeFill');
 const bingRestClickLinksToggle = document.getElementById('bingRestClickLinksToggle');
 const bingOpenRandomLinkToggle = document.getElementById('bingOpenRandomLinkToggle');
+const bingHumanScrollToggle = document.getElementById('bingHumanScrollToggle');
+const bingHumanTypingToggle = document.getElementById('bingHumanTypingToggle');
 const bingAutoEarnPageToggle = document.getElementById('bingAutoEarnPageToggle');
 const bingAutoCloseToggle = document.getElementById('bingAutoCloseToggle');
 const bingOpenPointBreakdownToggle = document.getElementById('bingOpenPointBreakdownToggle');
@@ -1370,11 +1370,6 @@ function renderAutomationSettings() {
   bingAutoScheduleBox.hidden = !bing.scheduleEnabled;
   bingAutoScheduleTime.value = bing.scheduleTime || '09:00';
 
-  const maxSearches = Number(bing.maxSearches ?? 32);
-  bingMaxSearchesSlider.value = String(maxSearches);
-  bingMaxSearchesValue.textContent = String(maxSearches);
-  syncRangeFill(bingMaxSearchesSlider);
-
   const timeoutMin = Number(bing.timeoutMin ?? 12);
   const timeoutMax = Number(bing.timeoutMax ?? 25);
   bingTimeoutMinSlider.value = String(timeoutMin);
@@ -1424,6 +1419,10 @@ function renderAutomationSettings() {
     bing.restClickLinks === undefined ? true : Boolean(bing.restClickLinks);
 
   bingOpenRandomLinkToggle.checked = Boolean(bing.openRandomLink);
+  bingHumanScrollToggle.checked =
+    bing.humanScroll === undefined ? true : Boolean(bing.humanScroll);
+  bingHumanTypingToggle.checked =
+    bing.humanTyping === undefined ? true : Boolean(bing.humanTyping);
   bingAutoEarnPageToggle.checked = Boolean(bing.autoBingEarnPage);
   bingAutoCloseToggle.checked = Boolean(bing.autoCloseWhenDone);
   bingOpenPointBreakdownToggle.checked = Boolean(bing.openPointBreakdown);
@@ -1441,14 +1440,6 @@ bingAutoScheduleTime.addEventListener('change', () => {
   if (bingAutoScheduleTime.value) {
     saveBingAutomation({ scheduleTime: bingAutoScheduleTime.value });
   }
-});
-
-bingMaxSearchesSlider.addEventListener('input', () => {
-  bingMaxSearchesValue.textContent = bingMaxSearchesSlider.value;
-  syncRangeFill(bingMaxSearchesSlider);
-});
-bingMaxSearchesSlider.addEventListener('change', () => {
-  saveBingAutomation({ maxSearches: Number(bingMaxSearchesSlider.value) });
 });
 
 bindDualRangeControl({
@@ -1494,6 +1485,12 @@ bingRestClickLinksToggle.addEventListener('change', () => {
 
 bingOpenRandomLinkToggle.addEventListener('change', () => {
   saveBingAutomation({ openRandomLink: bingOpenRandomLinkToggle.checked });
+});
+bingHumanScrollToggle.addEventListener('change', () => {
+  saveBingAutomation({ humanScroll: bingHumanScrollToggle.checked });
+});
+bingHumanTypingToggle.addEventListener('change', () => {
+  saveBingAutomation({ humanTyping: bingHumanTypingToggle.checked });
 });
 bingAutoEarnPageToggle.addEventListener('change', () => {
   saveBingAutomation({ autoBingEarnPage: bingAutoEarnPageToggle.checked });

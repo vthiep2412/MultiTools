@@ -289,6 +289,8 @@ export const DEFAULT_STATE = {
       timeoutMin: 12,
       timeoutMax: 25,
       openRandomLink: true,
+      humanScroll: true,
+      humanTyping: true,
       autoBingEarnPage: true,
       autoCloseWhenDone: true,
       openPointBreakdown: false,
@@ -522,6 +524,10 @@ export function normalizeState(raw = {}) {
     timeoutMax,
     openRandomLink:
       rawBing.openRandomLink === undefined ? true : Boolean(rawBing.openRandomLink),
+    humanScroll:
+      rawBing.humanScroll === undefined ? true : Boolean(rawBing.humanScroll),
+    humanTyping:
+      rawBing.humanTyping === undefined ? true : Boolean(rawBing.humanTyping),
     autoBingEarnPage:
       rawBing.autoBingEarnPage === undefined ? true : Boolean(rawBing.autoBingEarnPage),
     autoCloseWhenDone:

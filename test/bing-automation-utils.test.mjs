@@ -1,0 +1,126 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  BING_QUERY_BANK,
+  buildBingSearchUrl,
+  getDwellMs,
+  getNextJitteredAlarmTimestamp,
+  getScheduleJitterMs,
+  getTypingDelayMs,
+  isBingRewardsUrl,
+  isSafeHttpUrl,
+  pickUniqueQueries,
+  sanitizeSearchQuery,
+  skewedRandomInt
+} from '../shared/bing-automation-utils.js';
+
+describe('bing-automation-utils', () => {
+  test('BING_QUERY_BANK contains 80+ unique ASCII-only natural queries', () => {
+    expect(BING_QUERY_BANK.length).toBeGreaterThanOrEqual(80);
+    const seen = new Set();
+    for (const q of BING_QUERY_BANK) {
+      const clean = sanitizeSearchQuery(q);
+      expect(clean).toBe(q);
+      expect(seen.has(q.toLowerCase())).toBe(false);
+      seen.add(q.toLowerCase());
+    }
+  });
+
+  test('buildBingSearchUrl keeps valid Edge params and uses encodeURIComponent', () => {
+    const url = buildBingSearchUrl('solar & wind energy 100% + guide?');
+    const parsed = new URL(url);
+    expect(parsed.origin).toBe('https://www.bing.com');
+    expect(parsed.pathname).toBe('/search');
+    expect(parsed.searchParams.get('q')).toBe('solar & wind energy 100% + guide?');
+    expect(parsed.searchParams.get('pglt')).toBe('419');
+    expect(parsed.searchParams.get('PC')).toBe('U523');
+    expect(parsed.searchParams.getAll('FORM')).toEqual(['ANNTA1']);
+    expect(parsed.searchParams.get('qs')).toBe('ds');
+    expect(url).not.toContain('STARTSCRIPT');
+    expect(url).not.toContain('U523MF');
+  });
+
+  test('sanitizeSearchQuery enforces ASCII-only natural phrases and rejects noise', () => {
+    expect(sanitizeSearchQuery('  solar   energy breakthroughs! ')).toBe('solar energy breakthroughs');
+    expect(sanitizeSearchQuery('how do solar panels work?')).toBe('how do solar panels work?');
+    expect(sanitizeSearchQuery('thời tiết hôm nay')).toBe('');
+    expect(sanitizeSearchQuery('japanese 東京 travel')).toBe('');
+    expect(sanitizeSearchQuery('emoji test 😀 query')).toBe('');
+    expect(sanitizeSearchQuery('singleword')).toBe('');
+    expect(sanitizeSearchQuery('one two three four five six seven eight')).toBe('');
+    expect(sanitizeSearchQuery('partial snippet...')).toBe('');
+    expect(sanitizeSearchQuery('https://example.com test')).toBe('');
+    expect(sanitizeSearchQuery('12345 67890')).toBe('');
+  });
+
+  test('pickUniqueQueries prioritizes clean non-recent candidates and caps history', () => {
+    const { queries, updatedRecentQueries } = pickUniqueQueries({
+      count: 5,
+      candidates: [
+        'thời tiết',
+        'renewable solar grid storage',
+        'quantum optics basics',
+        'already seen topic'
+      ],
+      recentQueries: ['already seen topic', 'old history query'],
+      maxHistory: 6
+    });
+
+    expect(queries.length).toBe(5);
+    expect(queries).toContain('renewable solar grid storage');
+    expect(queries).toContain('quantum optics basics');
+    expect(queries).not.toContain('already seen topic');
+    expect(updatedRecentQueries.length).toBeLessThanOrEqual(6);
+    expect(updatedRecentQueries.slice(-5)).toEqual(queries);
+  });
+
+  test('timing helpers stay within expected bounds', () => {
+    for (let i = 0; i < 50; i += 1) {
+      const val = skewedRandomInt(10, 20);
+      expect(val).toBeGreaterThanOrEqual(10);
+      expect(val).toBeLessThanOrEqual(20);
+
+      const typeFast = getTypingDelayMs(0, () => 0.5);
+      expect(typeFast).toBeGreaterThanOrEqual(45);
+      expect(typeFast).toBeLessThanOrEqual(160);
+
+      const typePause = getTypingDelayMs(3, () => 0.05);
+      expect(typePause).toBeGreaterThanOrEqual(220);
+      expect(typePause).toBeLessThanOrEqual(400);
+
+      const dwell = getDwellMs(6000, 14000);
+      expect(dwell).toBeGreaterThanOrEqual(6000);
+      expect(dwell).toBeLessThanOrEqual(14000);
+
+      const jitter = getScheduleJitterMs();
+      expect(Math.abs(jitter)).toBeGreaterThanOrEqual(5 * 60_000);
+      expect(Math.abs(jitter)).toBeLessThanOrEqual(15 * 60_000);
+    }
+  });
+
+  test('getNextJitteredAlarmTimestamp applies jitter and advances to next day when past', () => {
+    const base = new Date(2026, 5, 10, 8, 30, 0, 0).getTime();
+    const sameDay = getNextJitteredAlarmTimestamp('09:00', {
+      nowMs: base,
+      jitterMs: 10 * 60_000
+    });
+    const sameDayExpected = new Date(2026, 5, 10, 9, 10, 0, 0).getTime();
+    expect(sameDay).toBe(sameDayExpected);
+
+    const lateNow = new Date(2026, 5, 10, 9, 30, 0, 0).getTime();
+    const nextDay = getNextJitteredAlarmTimestamp('09:00', {
+      nowMs: lateNow,
+      jitterMs: -5 * 60_000
+    });
+    const nextDayExpected = new Date(2026, 5, 11, 8, 55, 0, 0).getTime();
+    expect(nextDay).toBe(nextDayExpected);
+  });
+
+  test('URL validators accept Bing/Rewards HTTP(S) and reject unsafe protocols', () => {
+    expect(isSafeHttpUrl('https://example.com/path')).toBe(true);
+    expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
+    expect(isBingRewardsUrl('https://www.bing.com/search?q=test')).toBe(true);
+    expect(isBingRewardsUrl('https://rewards.bing.com/earn')).toBe(true);
+    expect(isBingRewardsUrl('https://evil-bing.com/earn')).toBe(false);
+    expect(isBingRewardsUrl('http://localhost/test')).toBe(false);
+  });
+});

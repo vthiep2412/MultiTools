@@ -591,6 +591,63 @@ button.state-pill:hover {
   text-overflow: ellipsis;
 }
 
+.automation-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.automation-slider-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.automation-slider-label {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.automation-slider-value,
+.automation-slider-input {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.automation-slider-input {
+  width: 48px;
+  text-align: center;
+  outline: none;
+  font-family: inherit;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.automation-slider-input::-webkit-inner-spin-button,
+.automation-slider-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.automation-slider-input:focus {
+  border-color: var(--accent);
+}
+
+.automation-max-slider {
+  width: 100%;
+}
+
 .automation-actions {
   display: flex;
   align-items: center;

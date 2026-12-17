@@ -457,17 +457,6 @@
               <div class="protection-card">
                 <div class="automation-slider-header">
                   <div class="qol-info">
-                    <div class="qol-title">Max Searches</div>
-                    <div class="qol-desc">Target searches per run (3-50, random -1 to +2, min 3).</div>
-                  </div>
-                  <span id="bingMaxSearchesValue" class="count-pill">32</span>
-                </div>
-                <input id="bingMaxSearchesSlider" class="range-slider-single mt-range" type="range" min="3" max="50" step="1" value="32" aria-label="Max Searches">
-              </div>
-
-              <div class="protection-card">
-                <div class="automation-slider-header">
-                  <div class="qol-info">
                     <div class="qol-title">Search Delay</div>
                     <div class="qol-desc">Random wait between searches (1-60s).</div>
                   </div>
@@ -546,6 +535,28 @@
                 </div>
                 <span class="switch">
                   <input id="bingOpenRandomLinkToggle" type="checkbox">
+                  <span class="slider"></span>
+                </span>
+              </label>
+
+              <label class="qol-card" for="bingHumanScrollToggle">
+                <div class="qol-info">
+                  <div class="qol-title">Human Scrolling</div>
+                  <div class="qol-desc">Smoothly scroll through search results with reading pauses before moving on.</div>
+                </div>
+                <span class="switch">
+                  <input id="bingHumanScrollToggle" type="checkbox">
+                  <span class="slider"></span>
+                </span>
+              </label>
+
+              <label class="qol-card" for="bingHumanTypingToggle">
+                <div class="qol-info">
+                  <div class="qol-title">Type in Search Box</div>
+                  <div class="qol-desc">Type queries into Bing's search box and submit the form instead of jumping directly by URL.</div>
+                </div>
+                <span class="switch">
+                  <input id="bingHumanTypingToggle" type="checkbox">
                   <span class="slider"></span>
                 </span>
               </label>

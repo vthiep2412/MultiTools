@@ -91,7 +91,7 @@ Messages are plain objects with a `type` field sent via `chrome.runtime.sendMess
 | `CLEAR_CHESSIGMA_COOKIES` | inf-human-move bridge -> worker | Remove `cs_board*` cookies on Chessigma |
 | `RUN_BING_AUTOMATION` / `STOP_BING_AUTOMATION` | popup -> worker | Start or stop Bing Automate |
 | `RUN_BING_PAGE_TEST` | settings -> worker | Run Bing card automation on Earn or Dashboard (dev mode) |
-| `REGISTER_AUTOMATION_TAB` / `OPEN_AUTOMATION_TAB` / `CLOSE_AUTOMATION_TAB` | bing-automate -> worker | Track, open, and close Bing automation tabs |
+| `GET_BING_AUTOMATION_TAB_ROLE` / `MARK_BING_SEED_DONE` / `OPEN_AUTOMATION_TAB` / `CLOSE_AUTOMATION_TAB` | bing-automate -> worker | Verify tracked Bing automation tab role, transition seed tab, open Rewards tabs, and close tracked tabs |
 | `GET_UPDATE_STATUS` / `CHECK_FOR_UPDATES` | settings -> worker | Read cached update state or check GitHub Releases |
 | `BG_TAB_REDIRECT_ALERT` | worker -> protection guard | Notify active tab of prior background redirect |
 | `DISABLE_BLUR_UNLOCKER` | worker -> blur unlocker | Restore modified blur styles when toggled off |

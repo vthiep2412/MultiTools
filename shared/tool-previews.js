@@ -177,6 +177,31 @@ function createBingAutomatePreview(state) {
     infoGrid.appendChild(item);
   }
 
+  const parsedMax = Math.round(Number(bingCfg?.maxSearches ?? 32));
+  const maxSearches = Number.isFinite(parsedMax) ? Math.max(3, Math.min(50, parsedMax)) : 32;
+
+  const sliderRow = el('div', 'automation-slider-row');
+  const sliderTop = el('div', 'automation-slider-top');
+  const previewInput = el('input', 'automation-slider-input');
+  previewInput.type = 'number';
+  previewInput.value = String(maxSearches);
+  previewInput.disabled = true;
+  previewInput.tabIndex = -1;
+  sliderTop.append(
+    el('span', 'automation-slider-label', 'Max Searches'),
+    previewInput
+  );
+  const slider = el('input', 'mt-range automation-max-slider');
+  slider.type = 'range';
+  slider.min = '3';
+  slider.max = '50';
+  slider.step = '1';
+  slider.value = String(maxSearches);
+  slider.disabled = true;
+  slider.tabIndex = -1;
+  syncRangeFill(slider);
+  sliderRow.append(sliderTop, slider);
+
   const actions = el('div', 'automation-actions');
   const runBtn = el('button', 'quick-btn active automation-btn', 'Run Automation');
   runBtn.type = 'button';
@@ -184,7 +209,7 @@ function createBingAutomatePreview(state) {
   rewardsBtn.type = 'button';
   actions.append(runBtn, rewardsBtn);
 
-  card.append(header, infoGrid, actions);
+  card.append(header, infoGrid, sliderRow, actions);
   return card;
 }
 

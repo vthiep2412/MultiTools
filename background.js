@@ -15,6 +15,12 @@ import {
   UPDATE_CHECK_INTERVAL_MS,
   fetchLatestReleaseInfo
 } from './shared/update-checker.js';
+import {
+  buildBingSearchUrl,
+  getNextJitteredAlarmTimestamp,
+  isBingRewardsUrl,
+  pickUniqueQueries
+} from './shared/bing-automation-utils.js';
 import './content/bypass-rules-data.js';
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
@@ -2266,17 +2272,6 @@ function enqueueProtectionSync() {
   return safeRun;
 }
 
-function getNextAlarmTimestamp(scheduleTime, minAfterNowMs = 0) {
-  const [hh, mm] = String(scheduleTime || '09:00').split(':').map(Number);
-  const now = new Date();
-  const target = new Date(now);
-  target.setHours(Number.isFinite(hh) ? hh : 9, Number.isFinite(mm) ? mm : 0, 0, 0);
-  while (target.getTime() <= now.getTime() + minAfterNowMs) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.getTime();
-}
-
 let bingSyncPendingPromise = null;
 let bingSyncPendingAfterScheduledRun = false;
 
@@ -2310,7 +2305,9 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
 
     if (enabled && bing?.scheduleEnabled) {
       await chrome.alarms.create(BING_AUTOMATE_ALARM, {
-        when: getNextAlarmTimestamp(bing.scheduleTime, runAfterScheduled ? 60_000 : 0),
+        when: getNextJitteredAlarmTimestamp(bing.scheduleTime, {
+          minAfterNowMs: runAfterScheduled ? 60_000 : 0
+        }),
         periodInMinutes: 1440
       });
     }
@@ -2335,23 +2332,13 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
 }
 
 const BING_AUTOMATION_TABS_KEY = 'bingAutomationTabs';
+const VALID_BING_OWNER_ROLES = new Set(['seed', 'search', 'rewards']);
 const bingChildCloseTimers = new Map();
 let bingTabsQueue = Promise.resolve();
 
 function jitterAutomationMs(baseMs, spreadMs = 500) {
   const delta = Math.floor(Math.random() * (spreadMs * 2 + 1)) - spreadMs;
   return Math.max(250, baseMs + delta);
-}
-
-function isBingRewardsUrl(rawUrl) {
-  try {
-    const parsed = new URL(String(rawUrl || ''));
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === 'bing.com' || host.endsWith('.bing.com');
-  } catch {
-    return false;
-  }
 }
 
 function isBrowserInternalTabUrl(rawUrl) {
@@ -2395,22 +2382,54 @@ async function ensureBingRunningCached() {
   return bingRunningLoadPromise;
 }
 
+function normalizeBingAutomationTabs(raw) {
+  const ownerTabs = {};
+  if (raw && typeof raw.ownerTabs === 'object' && !Array.isArray(raw.ownerTabs)) {
+    for (const [key, role] of Object.entries(raw.ownerTabs)) {
+      const id = Number(key);
+      if (Number.isInteger(id) && id >= 0 && VALID_BING_OWNER_ROLES.has(role)) {
+        ownerTabs[String(id)] = role;
+      }
+    }
+  }
+  if (Array.isArray(raw?.ownerTabIds)) {
+    for (const rawId of raw.ownerTabIds) {
+      if (typeof rawId === 'number' && rawId >= 0 && !ownerTabs[String(rawId)]) {
+        ownerTabs[String(rawId)] = 'search';
+      }
+    }
+  }
+  const childTabIds = Array.from(
+    new Set((Array.isArray(raw?.childTabIds) ? raw.childTabIds : []).filter((id) => typeof id === 'number' && id >= 0))
+  );
+  return { ownerTabs, childTabIds };
+}
+
+function cloneBingAutomationTabs(tabs) {
+  return {
+    ownerTabs: { ...(tabs?.ownerTabs || {}) },
+    childTabIds: [...(tabs?.childTabIds || [])]
+  };
+}
+
+function getBingOwnerTabRoleFromMap(tabs, tabId) {
+  if (typeof tabId !== 'number' || tabId < 0) return null;
+  return tabs?.ownerTabs?.[String(tabId)] || null;
+}
+
+function isBingOwnerTabInMap(tabs, tabId) {
+  return Boolean(getBingOwnerTabRoleFromMap(tabs, tabId));
+}
+
 async function getBingAutomationTabs() {
   if (cachedBingTabs) {
-    return {
-      ownerTabIds: [...cachedBingTabs.ownerTabIds],
-      childTabIds: [...cachedBingTabs.childTabIds]
-    };
+    return cloneBingAutomationTabs(cachedBingTabs);
   }
   if (!bingTabsLoadPromise) {
     bingTabsLoadPromise = chrome.storage.session
       .get(BING_AUTOMATION_TABS_KEY)
       .then((data) => {
-        const raw = data[BING_AUTOMATION_TABS_KEY];
-        cachedBingTabs = {
-          ownerTabIds: Array.isArray(raw?.ownerTabIds) ? [...raw.ownerTabIds] : [],
-          childTabIds: Array.isArray(raw?.childTabIds) ? [...raw.childTabIds] : []
-        };
+        cachedBingTabs = normalizeBingAutomationTabs(data[BING_AUTOMATION_TABS_KEY]);
         return cachedBingTabs;
       })
       .finally(() => {
@@ -2418,29 +2437,38 @@ async function getBingAutomationTabs() {
       });
   }
   const resolved = await bingTabsLoadPromise;
-  return {
-    ownerTabIds: [...resolved.ownerTabIds],
-    childTabIds: [...resolved.childTabIds]
-  };
+  return cloneBingAutomationTabs(resolved);
 }
 
 async function saveBingAutomationTabs(tabs) {
-  const normalized = {
-    ownerTabIds: Array.from(new Set(tabs.ownerTabIds || [])),
-    childTabIds: Array.from(new Set(tabs.childTabIds || []))
-  };
+  const normalized = normalizeBingAutomationTabs(tabs);
   cachedBingTabs = normalized;
   await chrome.storage.session.set({
     [BING_AUTOMATION_TABS_KEY]: normalized
   });
 }
 
-function registerBingOwnerTab(tabId) {
+function registerBingOwnerTab(tabId, role = 'search') {
   if (typeof tabId !== 'number' || tabId < 0) return Promise.resolve();
+  const safeRole = VALID_BING_OWNER_ROLES.has(role) ? role : 'search';
   return enqueueBingTabsOp(async () => {
     const tabs = await getBingAutomationTabs();
-    if (tabs.childTabIds.includes(tabId) || tabs.ownerTabIds.includes(tabId)) return;
-    tabs.ownerTabIds.push(tabId);
+    const key = String(tabId);
+    if (tabs.childTabIds.includes(tabId) || tabs.ownerTabs[key]) return;
+    tabs.ownerTabs[key] = safeRole;
+    await saveBingAutomationTabs(tabs);
+  });
+}
+
+function setBingOwnerTabRole(tabId, role) {
+  if (typeof tabId !== 'number' || tabId < 0 || !VALID_BING_OWNER_ROLES.has(role)) {
+    return Promise.resolve();
+  }
+  return enqueueBingTabsOp(async () => {
+    const tabs = await getBingAutomationTabs();
+    const key = String(tabId);
+    if (!tabs.ownerTabs[key]) return;
+    tabs.ownerTabs[key] = role;
     await saveBingAutomationTabs(tabs);
   });
 }
@@ -2458,7 +2486,7 @@ function clearAllBingAutomationTabs() {
     for (const tabId of Array.from(bingChildCloseTimers.keys())) {
       clearBingChildTimer(tabId);
     }
-    await saveBingAutomationTabs({ ownerTabIds: [], childTabIds: [] });
+    await saveBingAutomationTabs({ ownerTabs: {}, childTabIds: [] });
   });
 }
 
@@ -2472,7 +2500,7 @@ function scheduleBingChildTabClose(tabId, delayMs = jitterAutomationMs(5000)) {
       const tabs = await getBingAutomationTabs();
       if (tabs.childTabIds.includes(tabId)) {
         await saveBingAutomationTabs({
-          ownerTabIds: tabs.ownerTabIds,
+          ownerTabs: tabs.ownerTabs,
           childTabIds: tabs.childTabIds.filter((id) => id !== tabId)
         });
       }
@@ -2508,9 +2536,11 @@ function removeTrackedBingTab(tabId) {
   clearBingChildTimer(tabId);
   return enqueueBingTabsOp(async () => {
     const tabs = await getBingAutomationTabs();
-    if (!tabs.ownerTabIds.includes(tabId) && !tabs.childTabIds.includes(tabId)) return;
+    const key = String(tabId);
+    if (!tabs.ownerTabs[key] && !tabs.childTabIds.includes(tabId)) return;
+    delete tabs.ownerTabs[key];
     await saveBingAutomationTabs({
-      ownerTabIds: tabs.ownerTabIds.filter((id) => id !== tabId),
+      ownerTabs: tabs.ownerTabs,
       childTabIds: tabs.childTabIds.filter((id) => id !== tabId)
     });
   });
@@ -2524,68 +2554,55 @@ async function runBingAutomation(source = 'manual') {
   await enqueueBingAutomationSync({ afterScheduledRun: source === 'scheduled' });
   await clearAllBingAutomationTabs();
   const startedAt = Date.now();
+  const localData = await chrome.storage.local.get('bingAutomationMeta');
+  const prevMeta =
+    localData.bingAutomationMeta && typeof localData.bingAutomationMeta === 'object'
+      ? localData.bingAutomationMeta
+      : {};
+  const baseMaxSearches = Math.max(3, Math.min(50, Number(state.automation.bing.maxSearches ?? 32)));
+  const { queries: pickedQueries, updatedRecentQueries } = pickUniqueQueries({
+    count: baseMaxSearches + 8,
+    recentQueries: prevMeta.recentQueries
+  });
+  const seed = pickedQueries[0] || 'latest world news today';
+  const fallbackQueries = pickedQueries.slice(1);
+
   setCachedBingRunning(true);
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: true,
       searches: [],
+      fallbackQueries,
       tabsToClose: [],
       nextTurnAt: null,
       startedAt
     },
     bingAutomationMeta: {
+      ...prevMeta,
       lastRunAt: startedAt,
-      lastRunType: source
+      lastRunType: source,
+      recentQueries: updatedRecentQueries
     }
   });
-  const seedQueries = [
-    'latest world news',
-    'technology updates',
-    'science discoveries',
-    'space exploration missions',
-    'climate and weather trends',
-    'renewable energy breakthroughs',
-    'world history documentaries',
-    'popular travel destinations',
-    'healthy dinner recipes',
-    'classic literature summaries',
-    'wildlife conservation efforts',
-    'modern architecture designs',
-    'global economic outlook',
-    'astronomy telescope images',
-    'marine biology discoveries',
-    'olympic sports highlights',
-    'computer hardware reviews',
-    'national parks guide',
-    'music theory basics',
-    'ancient civilizations facts',
-    'deep sea ecosystems',
-    'robotics engineering news',
-    'culinary traditions around the world',
-    'electric vehicle innovations',
-    'photography composition tips',
-    'botanical gardens guide',
-    'quantum computing explained',
-    'archaeology recent finds',
-    'film festival award winners',
-    'astronomy constellations tonight'
-  ];
-  const seed = seedQueries[Math.floor(Math.random() * seedQueries.length)];
   const tab = await chrome.tabs.create({
-    url: `https://www.bing.com/search?q=${encodeURIComponent(seed)}&form=STARTSCRIPT`,
+    url: buildBingSearchUrl(seed),
     active: false
   });
-  await registerBingOwnerTab(tab.id);
+  await registerBingOwnerTab(tab.id, 'seed');
   return { ok: true, tabId: tab.id };
 }
 
 async function stopBingAutomation() {
+  const tracked = await getBingAutomationTabs();
+  const childIds = [...tracked.childTabIds];
   await clearAllBingAutomationTabs();
   setCachedBingRunning(false);
+  await Promise.allSettled(childIds.map((id) => chrome.tabs.remove(id).catch(() => {})));
   await chrome.storage.local.set({
     bingAutomationRuntime: {
       running: false,
       searches: [],
+      fallbackQueries: [],
       tabsToClose: [],
       nextTurnAt: null
     }
@@ -2621,6 +2638,7 @@ async function runBingPageTest(page) {
     bingAutomationRuntime: {
       running: true,
       searches: [],
+      fallbackQueries: [],
       tabsToClose,
       nextTurnAt: null,
       startedAt,
@@ -2631,7 +2649,7 @@ async function runBingPageTest(page) {
     url: targetUrl,
     active: true
   });
-  await registerBingOwnerTab(tab.id);
+  await registerBingOwnerTab(tab.id, 'rewards');
   return { ok: true, tabId: tab.id };
 }
 
@@ -2789,11 +2807,7 @@ chrome.notifications?.onClicked?.addListener((notificationId) => {
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'session') {
     if (changes[BING_AUTOMATION_TABS_KEY]) {
-      const next = changes[BING_AUTOMATION_TABS_KEY].newValue;
-      cachedBingTabs = {
-        ownerTabIds: Array.isArray(next?.ownerTabIds) ? [...next.ownerTabIds] : [],
-        childTabIds: Array.isArray(next?.childTabIds) ? [...next.childTabIds] : []
-      };
+      cachedBingTabs = normalizeBingAutomationTabs(changes[BING_AUTOMATION_TABS_KEY].newValue);
     }
     return;
   }
@@ -2897,9 +2911,9 @@ chrome.tabs.onCreated.addListener((tab) => {
     }
     const tracked = await getBingAutomationTabs();
     const openedByAutomation =
-      tracked.ownerTabIds.includes(tab.openerTabId) ||
+      isBingOwnerTabInMap(tracked, tab.openerTabId) ||
       tracked.childTabIds.includes(tab.openerTabId);
-    if (!openedByAutomation || tracked.ownerTabIds.includes(tab.id)) {
+    if (!openedByAutomation || isBingOwnerTabInMap(tracked, tab.id)) {
       return;
     }
 
@@ -2981,14 +2995,14 @@ chrome.downloads.onCreated.addListener(async (downloadItem) => {
   if (!downloadItem || typeof downloadItem.id !== 'number') return;
   if (!(await ensureBingRunningCached())) return;
   const tracked = await getBingAutomationTabs();
+  const hasValidTabId = typeof downloadItem.tabId === 'number' && downloadItem.tabId >= 0;
   const fromTrackedTab =
-    typeof downloadItem.tabId === 'number' &&
-    downloadItem.tabId >= 0 &&
+    hasValidTabId &&
     (tracked.childTabIds.includes(downloadItem.tabId) ||
-      tracked.ownerTabIds.includes(downloadItem.tabId));
+      isBingOwnerTabInMap(tracked, downloadItem.tabId));
   const ref = `${downloadItem.referrer || ''} ${downloadItem.url || ''}`.toLowerCase();
-  const fromBingRewards = ref.includes('bing.com');
-  if (!fromTrackedTab && !fromBingRewards) return;
+  const unknownTabFromBing = !hasValidTabId && ref.includes('bing.com');
+  if (!fromTrackedTab && !unknownTabFromBing) return;
   await chrome.downloads.cancel(downloadItem.id).catch(() => {});
   await chrome.downloads.erase({ id: downloadItem.id }).catch(() => {});
 });
@@ -3041,7 +3055,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
       if (isBrowserInternalTabUrl(currentUrl)) {
         clearBingChildTimer(tabId);
         await saveBingAutomationTabs({
-          ownerTabIds: tracked.ownerTabIds,
+          ownerTabs: tracked.ownerTabs,
           childTabIds: tracked.childTabIds.filter((id) => id !== tabId)
         });
         return;
@@ -3052,7 +3066,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
       ) {
         clearBingChildTimer(tabId);
         await saveBingAutomationTabs({
-          ownerTabIds: tracked.ownerTabIds,
+          ownerTabs: tracked.ownerTabs,
           childTabIds: tracked.childTabIds.filter((id) => id !== tabId)
         });
         await chrome.tabs.remove(tabId).catch(() => {});
@@ -3237,18 +3251,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       if (message.type === 'SYNC_BING_AUTOMATION') {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
         const res = await enqueueBingAutomationSync();
         sendResponse(res);
         return;
       }
 
       if (message.type === 'RUN_BING_AUTOMATION') {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
         const res = await runBingAutomation('manual');
         sendResponse(res);
         return;
       }
 
       if (message.type === 'STOP_BING_AUTOMATION') {
+        if (!isTrustedExtensionPage(sender)) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
         const res = await stopBingAutomation();
         sendResponse(res);
         return;
@@ -3264,16 +3290,63 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      if (message.type === 'REGISTER_AUTOMATION_TAB') {
-        if (typeof sender.tab?.id === 'number' && isBingRewardsUrl(sender.tab?.url)) {
-          await registerBingOwnerTab(sender.tab.id);
+      if (message.type === 'GET_BING_AUTOMATION_TAB_ROLE') {
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          typeof sender.tab?.id !== 'number'
+        ) {
+          sendResponse({ ok: false, role: null, error: 'Unauthorized.' });
+          return;
         }
-        sendResponse({ ok: true, tabId: sender.tab?.id ?? null });
+        if (!(await ensureBingRunningCached())) {
+          sendResponse({ ok: true, role: null });
+          return;
+        }
+        const tracked = await getBingAutomationTabs();
+        sendResponse({
+          ok: true,
+          role: getBingOwnerTabRoleFromMap(tracked, sender.tab.id)
+        });
+        return;
+      }
+
+      if (message.type === 'MARK_BING_SEED_DONE') {
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          typeof sender.tab?.id !== 'number' ||
+          !(await ensureBingRunningCached())
+        ) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const tracked = await getBingAutomationTabs();
+        if (getBingOwnerTabRoleFromMap(tracked, sender.tab.id) !== 'seed') {
+          sendResponse({ ok: false, error: 'Not a seed automation tab.' });
+          return;
+        }
+        await setBingOwnerTabRole(sender.tab.id, 'search');
+        sendResponse({ ok: true });
         return;
       }
 
       if (message.type === 'OPEN_AUTOMATION_TAB') {
-        if (!isValidHttpUrl(message.url)) {
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          typeof sender.tab?.id !== 'number' ||
+          !(await ensureBingRunningCached())
+        ) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const tracked = await getBingAutomationTabs();
+        if (!isBingOwnerTabInMap(tracked, sender.tab.id)) {
+          sendResponse({ ok: false, error: 'Unauthorized sender tab.' });
+          return;
+        }
+        if (!isBingRewardsUrl(message.url)) {
           sendResponse({ ok: false, error: 'Invalid automation URL.' });
           return;
         }
@@ -3281,16 +3354,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           url: message.url,
           active: Boolean(message.active)
         });
-        await registerBingOwnerTab(tab.id);
+        const nextRole = String(message.url).startsWith('https://rewards.bing.com')
+          ? 'rewards'
+          : 'search';
+        await registerBingOwnerTab(tab.id, nextRole);
         sendResponse({ ok: true, tabId: tab.id });
         return;
       }
 
       if (message.type === 'CLOSE_AUTOMATION_TAB') {
         const tabId = sender.tab?.id;
-        if (typeof tabId === 'number' && isBingRewardsUrl(sender.tab?.url)) {
-          await chrome.tabs.remove(tabId).catch(() => {});
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          typeof tabId !== 'number' ||
+          !isBingRewardsUrl(sender.tab?.url)
+        ) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
         }
+        const tracked = await getBingAutomationTabs();
+        if (!isBingOwnerTabInMap(tracked, tabId) && !tracked.childTabIds.includes(tabId)) {
+          sendResponse({ ok: false, error: 'Untracked tab.' });
+          return;
+        }
+        await chrome.tabs.remove(tabId).catch(() => {});
         sendResponse({ ok: true });
         return;
       }
@@ -3440,6 +3528,13 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
   const allowlist = state.protection.protectionAllowlist || [];
   const isAllowed = allowlist.some((d) => nextHost === d || nextHost.endsWith(`.${d}`));
   if (isAllowed) return;
+
+  if (cachedBingRunning !== false && (await ensureBingRunningCached())) {
+    const tracked = await getBingAutomationTabs();
+    if (isBingOwnerTabInMap(tracked, details.tabId) || tracked.childTabIds.includes(details.tabId)) {
+      return;
+    }
+  }
 
   const tab = await chrome.tabs.get(details.tabId).catch(() => null);
   if (!tab || tab.active) return;

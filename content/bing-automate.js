@@ -1,11 +1,12 @@
 (() => {
-  const LOADED_SYM = Symbol.for('kq7z.ba');
+  const LOADED_SYM = Symbol();
   if (globalThis[LOADED_SYM]) return;
   globalThis[LOADED_SYM] = true;
 
   let aborted = false;
   const activeTimeouts = new Set();
   const activeObservers = new Set();
+  const activeFrameHosts = new Set();
 
   function trackTimeout(fn, ms) {
     const id = setTimeout(() => {
@@ -21,6 +22,16 @@
     activeTimeouts.delete(id);
   }
 
+  function sleepTracked(ms) {
+    return new Promise((resolve) => {
+      if (aborted || ms <= 0) {
+        resolve();
+        return;
+      }
+      trackTimeout(resolve, ms);
+    });
+  }
+
   function abortAutomation() {
     aborted = true;
     for (const id of activeTimeouts) {
@@ -31,6 +42,14 @@
       observer.disconnect();
     }
     activeObservers.clear();
+    for (const host of activeFrameHosts) {
+      try {
+        host.remove();
+      } catch {
+        // Ignore DOM removal errors.
+      }
+    }
+    activeFrameHosts.clear();
   }
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -49,20 +68,60 @@
     }
   });
 
-  function generateSearchUrl(searchTerm) {
-    return `https://www.bing.com/search?pglt=419&FORM=U523MF&PC=U523&q=${encodeURI(searchTerm)}&FORM=ANNTA1&qs=ds`;
+  function skewedRandomInt(min, max) {
+    const lo = Math.ceil(Math.min(Number(min), Number(max)));
+    const hi = Math.floor(Math.max(Number(min), Number(max)));
+    if (hi <= lo) return lo;
+    const sample = (Math.random() + Math.random()) / 2;
+    return Math.min(hi, Math.max(lo, lo + Math.floor(sample * (hi - lo + 1))));
   }
 
   function jitterMs(baseMs, spreadMs = 200) {
-    const delta = Math.floor(Math.random() * (spreadMs * 2 + 1)) - spreadMs;
-    return Math.max(0, baseMs + delta);
+    return Math.max(0, skewedRandomInt(baseMs - spreadMs, baseMs + spreadMs));
+  }
+
+  function getTypingDelayMs(charIndex = 0) {
+    if (charIndex > 0 && Math.random() < 0.1) {
+      return skewedRandomInt(220, 400);
+    }
+    return skewedRandomInt(45, 160);
+  }
+
+  function getDwellMs(minMs = 6000, maxMs = 12000) {
+    return skewedRandomInt(minMs, maxMs);
+  }
+
+  function buildSearchUrl(searchTerm) {
+    const term = String(searchTerm ?? '').trim();
+    return `https://www.bing.com/search?pglt=419&PC=U523&q=${encodeURIComponent(term)}&FORM=ANNTA1&qs=ds`;
+  }
+
+  function sanitizeAsciiQuery(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || /[^\x20-\x7E]/.test(trimmed)) return '';
+
+    const collapsed = trimmed.replace(/\s+/g, ' ');
+    if (/\.\.\.|https?:\/\/|www\./i.test(collapsed)) return '';
+
+    const cleaned = collapsed.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9?]+$/g, '').trim();
+    if (cleaned.length < 4 || cleaned.length > 80) return '';
+
+    const words = cleaned.split(' ').filter(Boolean);
+    if (words.length < 2 || words.length > 7) return '';
+
+    const letters = (cleaned.match(/[A-Za-z]/g) || []).length;
+    const nonSpace = cleaned.replace(/\s/g, '').length;
+    if (nonSpace === 0 || letters / nonSpace < 0.6) return '';
+
+    return cleaned;
   }
 
   function getRandomTimeoutMs(config) {
     const min = Number(config.timeoutMin ?? 12);
     const max = Number(config.timeoutMax ?? 25);
-    if (max <= min) return jitterMs(Math.max(1000, min * 1000), 200);
-    return Math.floor(Math.random() * (max - min) * 1000) + min * 1000;
+    if (max <= min) return jitterMs(Math.max(1000, min * 1000), 250);
+    return skewedRandomInt(min * 1000, max * 1000);
   }
 
   function buildRestCheckpoints(totalRemaining, config) {
@@ -92,22 +151,103 @@
     const minMs = minMins * 60000;
     const maxMs = maxMins * 60000;
     if (maxMs <= minMs) return Math.max(10000, jitterMs(minMs, 15000));
-    return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+    return skewedRandomInt(minMs, maxMs);
   }
 
-  const frameNames = new Map();
-  function getRandomFrameName(slot) {
-    if (!frameNames.has(slot)) {
-      const buf = new Uint8Array(6);
-      crypto.getRandomValues(buf);
-      frameNames.set(slot, `f_${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`);
-    }
-    return frameNames.get(slot);
+  function openUrlInStealthFrame(rawUrl, dwellMs = getDwellMs(6000, 11000)) {
+    return new Promise((resolve) => {
+      if (aborted) {
+        resolve(false);
+        return;
+      }
+      let targetUrl = '';
+      try {
+        const parsed = new URL(String(rawUrl || ''), location.href);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          resolve(false);
+          return;
+        }
+        targetUrl = parsed.href;
+      } catch {
+        resolve(false);
+        return;
+      }
+
+      const mountRoot = document.documentElement || document.body;
+      if (!mountRoot) {
+        resolve(false);
+        return;
+      }
+
+      const host = document.createElement('div');
+      host.style.cssText =
+        'position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;left:-100vw;top:0;';
+      let shadow = null;
+      try {
+        shadow = host.attachShadow({ mode: 'closed' });
+      } catch {
+        resolve(false);
+        return;
+      }
+
+      const iframe = document.createElement('iframe');
+      iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+      iframe.style.cssText =
+        'position:fixed;width:1280px;height:800px;left:-100vw;top:0;border:0;opacity:0;pointer-events:none;';
+      shadow.appendChild(iframe);
+      mountRoot.appendChild(host);
+      activeFrameHosts.add(host);
+
+      let cleaned = false;
+      let loadTimer = null;
+      let dwellTimer = null;
+
+      const cleanup = (didLoad) => {
+        if (cleaned) return;
+        cleaned = true;
+        if (loadTimer !== null) clearTrackedTimeout(loadTimer);
+        if (dwellTimer !== null) clearTrackedTimeout(dwellTimer);
+        iframe.removeEventListener('load', onLoad);
+        activeFrameHosts.delete(host);
+        try {
+          host.remove();
+        } catch {
+          // Ignore DOM cleanup errors.
+        }
+        resolve(didLoad);
+      };
+
+      const startDwell = () => {
+        if (loadTimer !== null) {
+          clearTrackedTimeout(loadTimer);
+          loadTimer = null;
+        }
+        if (aborted) {
+          cleanup(false);
+          return;
+        }
+        dwellTimer = trackTimeout(() => cleanup(true), Math.max(1000, dwellMs));
+      };
+
+      const onLoad = () => startDwell();
+      iframe.addEventListener('load', onLoad, { once: true });
+      loadTimer = trackTimeout(startDwell, jitterMs(4500, 500));
+      iframe.src = targetUrl;
+    });
   }
 
-  function openRandomSearchLinkInIframe(isMobile, frameSlot = 'main', usedLinks = null) {
+  function dispatchHoverSignals(el) {
+    if (!el) return;
     try {
-      const frameName = getRandomFrameName(frameSlot);
+      el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+    } catch {
+      // Ignore synthetic event errors.
+    }
+  }
+
+  async function openRandomSearchLink(isMobile, usedLinks = null, dwellMs = getDwellMs(6000, 11000)) {
+    try {
       let searchLinks = isMobile
         ? document.querySelectorAll('.b_algoheader > a')
         : document.querySelectorAll('li.b_algo h2 a');
@@ -126,28 +266,127 @@
 
       if (searchLinks.length === 0) return false;
       const randLink = searchLinks[Math.floor(Math.random() * searchLinks.length)];
-      if (usedLinks && randLink.href) usedLinks.add(randLink.href);
+      if (!randLink?.href) return false;
+      if (usedLinks) usedLinks.add(randLink.href);
 
-      let iframe = document.querySelector(`iframe[name="${frameName}"]`);
-      if (!iframe) {
-        iframe = document.createElement('iframe');
-        iframe.name = frameName;
-        iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-        iframe.style.cssText =
-          'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
-        randLink.parentElement.appendChild(iframe);
-      }
-      const prevTarget = randLink.getAttribute('target');
-      randLink.target = frameName;
-      randLink.click();
-      if (prevTarget === null) {
-        randLink.removeAttribute('target');
-      } else {
-        randLink.setAttribute('target', prevTarget);
-      }
-      return true;
+      dispatchHoverSignals(randLink);
+      return await openUrlInStealthFrame(randLink.href, dwellMs);
     } catch {
       return false;
+    }
+  }
+
+  function extractRelatedQueries() {
+    const candidates = [];
+    const seen = new Set();
+    document.querySelectorAll('.b_rs a, .b_rich a, .b_vlist2col a').forEach((el) => {
+      const clean = sanitizeAsciiQuery(el.textContent || '');
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        candidates.push(clean);
+      }
+    });
+    return candidates;
+  }
+
+  async function performHumanScroll(budgetMs = 2400) {
+    if (aborted || budgetMs < 400) return;
+    const steps = skewedRandomInt(2, 4);
+    const startedAt = Date.now();
+
+    for (let i = 0; i < steps; i += 1) {
+      if (aborted) return;
+      const elapsed = Date.now() - startedAt;
+      const remaining = budgetMs - elapsed;
+      if (remaining < 250) break;
+
+      const isSmallUp = i > 0 && i === steps - 1 && Math.random() < 0.35;
+      const delta = isSmallUp
+        ? -skewedRandomInt(120, 280)
+        : skewedRandomInt(180, 480);
+
+      try {
+        window.scrollBy({ top: delta, behavior: 'smooth' });
+      } catch {
+        window.scrollBy(0, delta);
+      }
+
+      const stepPause = Math.min(remaining, skewedRandomInt(450, 1050));
+      await sleepTracked(stepPause);
+    }
+  }
+
+  function setNativeInputValue(input, value) {
+    const proto =
+      input instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (descriptor?.set) {
+      descriptor.set.call(input, value);
+    } else {
+      input.value = value;
+    }
+  }
+
+  function ensureSingleSearchFormParam(form) {
+    if (!form) return;
+    const formInputs = Array.from(
+      form.querySelectorAll('input[name="form"], input[name="FORM"]')
+    );
+    if (formInputs.length > 1) {
+      for (let i = 1; i < formInputs.length; i += 1) {
+        formInputs[i].remove();
+      }
+    }
+  }
+
+  async function submitSearchViaBox(searchTerm) {
+    if (aborted || !searchTerm) return;
+    const cleanTerm = String(searchTerm).trim();
+    if (!cleanTerm) return;
+
+    const input = document.querySelector('#sb_form_q');
+    const form = input?.closest('form') || document.querySelector('#sb_form');
+    if (!input || !form) {
+      window.location.assign(buildSearchUrl(cleanTerm));
+      return;
+    }
+
+    if (window.scrollY > 120) {
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+      await sleepTracked(skewedRandomInt(280, 550));
+      if (aborted) return;
+    }
+
+    input.focus();
+    setNativeInputValue(input, '');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await sleepTracked(skewedRandomInt(120, 260));
+    if (aborted) return;
+
+    for (let i = 0; i < cleanTerm.length; i += 1) {
+      if (aborted) return;
+      setNativeInputValue(input, cleanTerm.slice(0, i + 1));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleepTracked(getTypingDelayMs(i));
+    }
+
+    if (aborted) return;
+    ensureSingleSearchFormParam(form);
+    await sleepTracked(skewedRandomInt(300, 850));
+    if (aborted) return;
+
+    if (typeof form.requestSubmit === 'function') {
+      form.requestSubmit();
+    } else {
+      form.submit();
     }
   }
 
@@ -158,17 +397,21 @@
       return {
         running: false,
         searches: [],
+        fallbackQueries: [],
         tabsToClose: [],
         nextTurnAt: null,
-        restAtRemaining: []
+        restAtRemaining: [],
+        devTestPage: null
       };
     }
     return {
       running: Boolean(rt.running),
       searches: Array.isArray(rt.searches) ? rt.searches : [],
+      fallbackQueries: Array.isArray(rt.fallbackQueries) ? rt.fallbackQueries : [],
       tabsToClose: Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [],
       nextTurnAt: typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null,
-      restAtRemaining: Array.isArray(rt.restAtRemaining) ? rt.restAtRemaining : []
+      restAtRemaining: Array.isArray(rt.restAtRemaining) ? rt.restAtRemaining : [],
+      devTestPage: rt.devTestPage ?? null
     };
   }
 
@@ -227,7 +470,7 @@
         active: false
       });
     } catch {
-      window.open(url, '_blank');
+      // Ignore if background rejected the request.
     }
   }
 
@@ -239,12 +482,43 @@
     }
   }
 
-  async function startSearch(config) {
+  async function navigateToNextSearch(term, useHumanTyping) {
+    if (aborted || !term) return;
+    if (useHumanTyping) {
+      await submitSearchViaBox(term);
+    } else {
+      window.location.assign(buildSearchUrl(term));
+    }
+  }
+
+  async function startSearch(config, initialRuntime) {
     if (aborted) return;
     const baseMaxSearches = Math.max(3, Math.min(50, Number(config.maxSearches ?? 32)));
     const searchOffset = Math.floor(Math.random() * 4) - 1;
     const maxSearches = Math.max(3, baseMaxSearches + searchOffset);
-    let searches = [];
+
+    const relatedCandidates = extractRelatedQueries();
+    const fallbackCandidates = Array.isArray(initialRuntime?.fallbackQueries)
+      ? initialRuntime.fallbackQueries
+      : [];
+    const seen = new Set();
+    const searches = [];
+
+    for (const raw of [...relatedCandidates, ...fallbackCandidates]) {
+      if (searches.length >= maxSearches) break;
+      const clean = sanitizeAsciiQuery(raw);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      searches.push(clean);
+    }
+
+    if (searches.length === 0) {
+      await saveRuntime({ running: false, searches: [] });
+      return;
+    }
+
     await saveRuntime({
       running: true,
       searches: [],
@@ -253,50 +527,24 @@
       restAtRemaining: []
     });
 
-    let resultElements = document.querySelectorAll('.b_caption p');
-    if (resultElements.length === 0) {
-      resultElements = document.querySelectorAll('#b_results .b_algo p, #b_results .b_algo h2 a, .b_caption');
-    }
-    let passCount = 0;
-    while (searches.length < maxSearches && resultElements.length > 0 && passCount < 10) {
-      const before = searches.length;
-      passCount += 1;
-      resultElements.forEach((element) => {
-        if (searches.length >= maxSearches) return;
-        const text = element.textContent.trim().split(/\s+/);
-        for (let i = 0; i < text.length; i += Math.floor(Math.random() * 5) + 1) {
-          const chunk = text.slice(i, i + Math.floor(Math.random() * 5) + 1).join(' ');
-          if (chunk && chunk !== '...') searches.push(chunk);
-          if (searches.length >= maxSearches) break;
-        }
-      });
-      if (searches.length === before) break;
-    }
-
-    searches = [...new Set(searches)].slice(0, maxSearches);
-    if (searches.length === 0) {
-      await saveRuntime({ running: false, searches: [] });
-      return;
-    }
-
     if (config.autoBingEarnPage) {
       if (config.autoCloseWhenDone) {
         await addTabToClose('https://rewards.bing.com/earn');
       }
       await openBackgroundTab('https://rewards.bing.com/earn');
-      await new Promise((resolve) => trackTimeout(resolve, jitterMs(2000)));
+      await sleepTracked(jitterMs(2000, 400));
+      if (aborted) return;
     }
 
     const nextSearchTerm = searches.pop();
     const restAtRemaining = buildRestCheckpoints(searches.length, config);
     await saveRuntime({ searches, restAtRemaining });
 
-    if (config.autoCloseWhenDone && searches.length > 0) {
-      await addTabToClose(generateSearchUrl(searches[0]));
-    }
+    await chrome.runtime.sendMessage({ type: 'MARK_BING_SEED_DONE' }).catch(() => {});
 
+    const useHumanTyping = config.humanTyping === undefined ? true : Boolean(config.humanTyping);
     if (!aborted && nextSearchTerm) {
-      window.open(generateSearchUrl(nextSearchTerm), '_self');
+      await navigateToNextSearch(nextSearchTerm, useHumanTyping);
     }
   }
 
@@ -307,124 +555,172 @@
 
     if (!config?.enabled || !runtime?.running) return;
 
+    const roleRes = await chrome.runtime
+      .sendMessage({ type: 'GET_BING_AUTOMATION_TAB_ROLE' })
+      .catch(() => null);
+    const tabRole = roleRes?.ok ? roleRes.role : null;
+    if (!tabRole) return;
+
     const href = window.location.href;
     const isSearchPage = href.startsWith('https://www.bing.com/search');
-    const isAutomationSearchPage =
-      isSearchPage && (href.includes('&form=STARTSCRIPT') || href.includes('&FORM=ANNTA1&qs=ds'));
     const isRewardPage = href.startsWith('https://rewards.bing.com');
-    if (!isAutomationSearchPage && !isRewardPage) return;
-    if (isAutomationSearchPage || config.autoBingEarnPage) {
-      chrome.runtime.sendMessage({ type: 'REGISTER_AUTOMATION_TAB' }).catch(() => {});
-    }
+    if (!isSearchPage && !isRewardPage) return;
 
     const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
       navigator.userAgent
     );
 
-    if (isSearchPage) {
+    if (tabRole === 'seed' && isSearchPage) {
+      const pointsElems = isMobile ? null : ['#id_rc', '.points-container'];
+      waitForElements(pointsElems, async () => {
+        if (aborted) return;
+        await startSearch(config, runtime);
+      });
+      return;
+    }
+
+    if (tabRole === 'search' && isSearchPage) {
       const pointsElems = isMobile ? null : ['#id_rc', '.points-container'];
       waitForElements(pointsElems, async (pointsElem) => {
         if (aborted) return;
 
-        if (href.includes('&form=STARTSCRIPT')) {
-          startSearch(config);
-          return;
-        }
-
         const searches = Array.isArray(runtime.searches) ? [...runtime.searches] : [];
-        if (searches.length === 0 && href.includes('&FORM=ANNTA1&qs=ds') && !config.autoCloseWhenDone) {
-          await saveRuntime({ running: false });
+        if (searches.length === 0) {
+          if (!config.autoCloseWhenDone) {
+            await saveRuntime({ running: false, nextTurnAt: null });
+            return;
+          }
+          await saveRuntime({ nextTurnAt: Date.now() + jitterMs(5000, 500) });
+          await sleepTracked(jitterMs(5000, 500));
+          if (aborted) return;
+          const finalRuntime = await getRuntime();
+          if (finalRuntime.searches.length === 0 && finalRuntime.tabsToClose.length === 0) {
+            await saveRuntime({ running: false, nextTurnAt: null, devTestPage: null });
+          } else {
+            await saveRuntime({ nextTurnAt: null });
+          }
+          await closeCurrentTab();
           return;
         }
-        if (searches.length > 0 && href.includes('&FORM=ANNTA1&qs=ds')) {
-          const targetNode = pointsElem ? document.querySelector(pointsElem) : null;
-          const observerTimeout = jitterMs(4000);
-          let nextTriggered = false;
 
-          const gotoNextSearch = () => {
-            if (aborted || nextTriggered) return;
-            nextTriggered = true;
+        const targetNode = pointsElem ? document.querySelector(pointsElem) : null;
+        const observerTimeout = jitterMs(3500, 400);
+        let nextTriggered = false;
 
-            const restCheckpoints = Array.isArray(runtime.restAtRemaining)
-              ? runtime.restAtRemaining
-              : [];
-            const shouldRest = Boolean(
-              config.randomRestEnabled && restCheckpoints.includes(searches.length)
-            );
-            const waitMs = shouldRest
-              ? getRandomRestDurationMs(config)
-              : getRandomTimeoutMs(config);
+        const gotoNextSearch = async () => {
+          if (aborted || nextTriggered) return;
+          nextTriggered = true;
 
-            if (shouldRest) {
-              const remainingRests = restCheckpoints.filter((n) => n !== searches.length);
-              saveRuntime({ restAtRemaining: remainingRests, nextTurnAt: Date.now() + waitMs });
-              if (config.restClickLinks) {
-                const usedRestLinks = new Set();
-                const extraClicks = Math.floor(Math.random() * 4) + 2;
-                const minAt = Math.min(5000, Math.floor(waitMs * 0.08));
-                const maxAt = Math.max(minAt + 1000, Math.floor(waitMs * 0.85));
-                for (let i = 0; i < extraClicks; i += 1) {
-                  const delay = minAt + Math.floor(Math.random() * (maxAt - minAt + 1));
-                  trackTimeout(() => {
-                    if (!aborted) {
-                      openRandomSearchLinkInIframe(isMobile, 'rest', usedRestLinks);
-                    }
-                  }, delay);
-                }
-              }
-            } else {
-              saveRuntime({ nextTurnAt: Date.now() + waitMs });
-              if (config.openRandomLink) {
-                openRandomSearchLinkInIframe(isMobile, 'main');
+          const restCheckpoints = Array.isArray(runtime.restAtRemaining)
+            ? runtime.restAtRemaining
+            : [];
+          const shouldRest = Boolean(
+            config.randomRestEnabled && restCheckpoints.includes(searches.length)
+          );
+          const waitMs = shouldRest
+            ? getRandomRestDurationMs(config)
+            : getRandomTimeoutMs(config);
+
+          const turnStartedAt = Date.now();
+          const useHumanScroll =
+            config.humanScroll === undefined ? true : Boolean(config.humanScroll);
+          const useHumanTyping =
+            config.humanTyping === undefined ? true : Boolean(config.humanTyping);
+
+          if (shouldRest) {
+            const remainingRests = restCheckpoints.filter((n) => n !== searches.length);
+            await saveRuntime({ restAtRemaining: remainingRests, nextTurnAt: Date.now() + waitMs });
+            if (config.restClickLinks) {
+              const usedRestLinks = new Set();
+              const extraClicks = skewedRandomInt(2, 5);
+              const minAt = Math.min(5000, Math.floor(waitMs * 0.08));
+              const maxAt = Math.max(minAt + 1000, Math.floor(waitMs * 0.85));
+              for (let i = 0; i < extraClicks; i += 1) {
+                const delay = minAt + Math.floor(Math.random() * (maxAt - minAt + 1));
+                trackTimeout(() => {
+                  if (!aborted) {
+                    openRandomSearchLink(isMobile, usedRestLinks, getDwellMs(5500, 10000));
+                  }
+                }, delay);
               }
             }
-
-            trackTimeout(async () => {
+            if (useHumanScroll) {
+              await performHumanScroll(Math.min(3500, Math.floor(waitMs * 0.15)));
+            }
+          } else {
+            await saveRuntime({ nextTurnAt: Date.now() + waitMs });
+            if (useHumanScroll) {
+              const scrollBudget = Math.min(Math.max(800, Math.floor(waitMs * 0.35)), 3200);
+              await performHumanScroll(scrollBudget);
               if (aborted) return;
-              if (searches.length === 1 && config.openPointBreakdown) {
-                await openBackgroundTab('https://rewards.bing.com/earn');
-              }
+            }
 
-              const nextTerm = searches.pop();
-              await saveRuntime({ searches, nextTurnAt: null });
-              if (!aborted && nextTerm) {
-                window.open(generateSearchUrl(nextTerm), '_self');
-              }
-            }, waitMs);
-          };
+            if (config.openRandomLink) {
+              const remainingBeforeNext = Math.max(0, waitMs - (Date.now() - turnStartedAt));
+              const dwellMs = Math.min(
+                Math.max(2500, remainingBeforeNext - 1500),
+                getDwellMs(5500, 10500)
+              );
+              await openRandomSearchLink(isMobile, null, dwellMs);
+            }
+          }
 
-          const timeoutId = trackTimeout(gotoNextSearch, observerTimeout);
+          if (aborted) return;
+          const nextTerm = searches.pop();
+          const estTypingMs = useHumanTyping && nextTerm ? Math.min(4500, nextTerm.length * 105) : 0;
+          const elapsed = Date.now() - turnStartedAt;
+          const remainingWait = Math.max(0, waitMs - elapsed - estTypingMs);
+          if (remainingWait > 0) {
+            await sleepTracked(remainingWait);
+          }
+          if (aborted) return;
 
-          if (targetNode) {
-            const oldTextContent = targetNode.textContent.trim();
-            const observer = new MutationObserver((mutationsList) => {
-              for (const mutation of mutationsList) {
-                if (mutation.type === 'childList' || mutation.type === 'characterData') {
-                  const newTextContent = targetNode.textContent.trim();
-                  if (newTextContent !== oldTextContent) {
-                    observer.disconnect();
-                    activeObservers.delete(observer);
-                    clearTrackedTimeout(timeoutId);
-                    gotoNextSearch();
-                    break;
-                  }
+          if (searches.length === 0 && config.openPointBreakdown) {
+            await openBackgroundTab('https://rewards.bing.com/earn');
+          }
+
+          await saveRuntime({ searches, nextTurnAt: null });
+          if (!aborted && nextTerm) {
+            await navigateToNextSearch(nextTerm, useHumanTyping);
+          }
+        };
+
+        const timeoutId = trackTimeout(gotoNextSearch, observerTimeout);
+
+        if (targetNode) {
+          const oldTextContent = targetNode.textContent.trim();
+          const observer = new MutationObserver((mutationsList) => {
+            for (const mutation of mutationsList) {
+              if (mutation.type === 'childList' || mutation.type === 'characterData') {
+                const newTextContent = targetNode.textContent.trim();
+                if (newTextContent !== oldTextContent) {
+                  observer.disconnect();
+                  activeObservers.delete(observer);
+                  clearTrackedTimeout(timeoutId);
+                  gotoNextSearch();
+                  break;
                 }
               }
-            });
-            activeObservers.add(observer);
-            observer.observe(targetNode, {
-              characterData: true,
-              childList: true,
-              subtree: true
-            });
-          }
+            }
+          });
+          activeObservers.add(observer);
+          observer.observe(targetNode, {
+            characterData: true,
+            childList: true,
+            subtree: true
+          });
         }
       });
+      return;
     }
 
     let rewardCardsPromise = Promise.resolve();
 
-    if (isRewardPage && (config.autoBingEarnPage || Boolean(runtime.devTestPage))) {
+    if (
+      tabRole === 'rewards' &&
+      isRewardPage &&
+      (config.autoBingEarnPage || Boolean(runtime.devTestPage))
+    ) {
       const COMPLETED_SEL =
         'div.bg-statusSuccessRewardsBg, span.mee-icon-SkypeCircleCheck, span.mee-icon-Completed, [class*="statusSuccess"]';
       const CARD_CONTAINER_SEL =
@@ -531,85 +827,44 @@
         return result;
       };
 
-      const slotIframes = new Map();
-      const getRandomFrameName = () => {
-        const buf = new Uint8Array(6);
-        crypto.getRandomValues(buf);
-        return `f_${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-      };
+      const processCardsSequentially = async (cards, clickedUrls, clickedElements) => {
+        for (let i = 0; i < cards.length; i += 1) {
+          if (aborted) return;
+          const card = cards[i];
+          clickedElements.add(card);
+          const href = card.tagName === 'A' ? parseRewardUrl(card) : null;
+          if (href) clickedUrls.add(href);
 
-      const getOrCreateSilentFrame = (slotIndex) => {
-        let entry = slotIframes.get(slotIndex);
-        if (entry && entry.iframe.isConnected) {
-          return entry;
-        }
-        const frameName = entry ? entry.frameName : getRandomFrameName();
-        const iframe = document.createElement('iframe');
-        iframe.name = frameName;
-        iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-        iframe.style.cssText =
-          'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;';
-        document.body.appendChild(iframe);
-        entry = { iframe, frameName };
-        slotIframes.set(slotIndex, entry);
-        return entry;
-      };
-
-      const runCardInFrame = (card, iframe, frameName) =>
-        new Promise((stepResolve) => {
-          if (card.tagName !== 'A') {
-            card.click();
-            trackTimeout(stepResolve, jitterMs(1500));
-            return;
-          }
-          let settled = false;
-          let fallbackId = null;
-          const finishStep = () => {
-            if (settled) return;
-            settled = true;
-            if (fallbackId !== null) clearTrackedTimeout(fallbackId);
-            iframe.removeEventListener('load', onLoad);
-            trackTimeout(stepResolve, jitterMs(1000));
-          };
-          const onLoad = () => finishStep();
-          iframe.addEventListener('load', onLoad, { once: true });
-          fallbackId = trackTimeout(finishStep, jitterMs(5000));
-          const hadTarget = card.hasAttribute('target');
-          const prevTarget = card.getAttribute('target');
-          card.target = frameName;
           try {
-            card.click();
-          } finally {
-            if (hadTarget && prevTarget !== null) {
-              card.setAttribute('target', prevTarget);
-            } else {
-              card.removeAttribute('target');
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } catch {
+            // Ignore scroll errors.
+          }
+
+          await sleepTracked(skewedRandomInt(1500, 3500));
+          if (aborted) return;
+          dispatchHoverSignals(card);
+
+          let sameOrigin = false;
+          if (href) {
+            try {
+              sameOrigin = new URL(href).origin === location.origin;
+            } catch {
+              sameOrigin = false;
             }
           }
-        });
 
-      const clickBatch = async (cards, clickedUrls, clickedElements) => {
-        if (cards.length === 0 || aborted) return;
-        let idx = 0;
+          if (card.tagName === 'A' && href && sameOrigin) {
+            await openUrlInStealthFrame(href, skewedRandomInt(5000, 8500));
+          } else {
+            card.click();
+            await sleepTracked(skewedRandomInt(2500, 4500));
+          }
 
-        while (idx < cards.length && !aborted) {
-          const remaining = cards.length - idx;
-          const batchSize = remaining >= 2 && Math.random() < 0.55 ? 2 : 1;
-          const batch = cards.slice(idx, idx + batchSize);
-          idx += batchSize;
-
-          await Promise.all(
-            batch.map(async (card, slotIndex) => {
-              if (slotIndex > 0 && Math.random() >= 0.4) {
-                await new Promise((r) => trackTimeout(r, jitterMs(180, 120)));
-              }
-              const { iframe, frameName } = getOrCreateSilentFrame(slotIndex);
-              clickedElements.add(card);
-              const href = card.tagName === 'A' ? parseRewardUrl(card) : null;
-              if (href) clickedUrls.add(href);
-              await runCardInFrame(card, iframe, frameName);
-            })
-          );
+          if (aborted) return;
+          if (i < cards.length - 1) {
+            await sleepTracked(skewedRandomInt(3500, 7500));
+          }
         }
       };
 
@@ -624,7 +879,7 @@
           if (cards.length > 0 || Date.now() - startedAt >= maxWaitMs) {
             return cards;
           }
-          await new Promise((r) => trackTimeout(r, jitterMs(500, 150)));
+          await sleepTracked(jitterMs(500, 150));
         }
         return [];
       };
@@ -637,20 +892,18 @@
               const clickedUrls = new Set();
               const clickedElements = new Set();
 
-              // Loop 1: wait for SPA cards to render, then click all unclaimed cards
               const firstPassCards = await waitForRewardCards(clickedUrls, clickedElements);
-              await clickBatch(firstPassCards, clickedUrls, clickedElements);
+              await processCardsSequentially(firstPassCards, clickedUrls, clickedElements);
               if (aborted) return;
 
-              // Loop 2: re-scan after a short settle delay to catch any remaining + / lazy cards
-              await new Promise((r) => trackTimeout(r, jitterMs(2000, 400)));
+              await sleepTracked(jitterMs(2000, 400));
               if (aborted) return;
               const secondPassCards = collectRewardCards(clickedUrls, clickedElements);
-              await clickBatch(secondPassCards, clickedUrls, clickedElements);
+              await processCardsSequentially(secondPassCards, clickedUrls, clickedElements);
             } finally {
               resolve();
             }
-          }, jitterMs(1500));
+          }, jitterMs(1500, 300));
         });
 
       rewardCardsPromise =
@@ -669,26 +922,12 @@
 
     if (config.autoCloseWhenDone) {
       const latestRuntime = await getRuntime();
-      let tabToClose = latestRuntime.tabsToClose.find(
+      const tabToClose = latestRuntime.tabsToClose.find(
         (tab) =>
           href === tab.url ||
           (tab.url.startsWith('https://rewards.bing.com/') &&
             `${location.origin}${location.pathname}` === tab.url)
       );
-      if (!tabToClose && location.pathname.startsWith('/spotlight/imagepuzzle')) {
-        tabToClose = { url: href, timeout: jitterMs(1500) };
-      }
-      if (
-        !tabToClose &&
-        isSearchPage &&
-        href.includes('&FORM=ANNTA1&qs=ds') &&
-        latestRuntime.searches.length === 0
-      ) {
-        const queuedSearchClose = latestRuntime.tabsToClose.find((tab) =>
-          tab.url.includes('&FORM=ANNTA1&qs=ds')
-        );
-        tabToClose = queuedSearchClose || { url: href, timeout: jitterMs(5000) };
-      }
 
       if (tabToClose) {
         const remainingTabs = latestRuntime.tabsToClose.filter(
