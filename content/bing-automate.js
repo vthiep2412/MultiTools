@@ -3,6 +3,7 @@
   if (globalThis[LOADED_SYM]) return;
   globalThis[LOADED_SYM] = true;
 
+  const RECENT_QUERY_HISTORY_LIMIT = 200;
   let aborted = false;
   const activeTimeouts = new Set();
   const activeObservers = new Set();
@@ -191,7 +192,7 @@
     return skewedRandomInt(minMs, maxMs);
   }
 
-  function openUrlInStealthFrame(rawUrl, dwellMs = getDwellMs(6000, 11000)) {
+  function openUrlInStealthFrame(rawUrl, dwellMs = getDwellMs(6000, 11000), anchor = null) {
     return new Promise((resolve) => {
       if (aborted) {
         resolve(false);
@@ -228,6 +229,13 @@
       }
 
       const iframe = document.createElement('iframe');
+      let frameName = '';
+      if (anchor) {
+        const buf = new Uint8Array(6);
+        crypto.getRandomValues(buf);
+        frameName = `f_${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+        iframe.name = frameName;
+      }
       iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
       iframe.referrerPolicy = 'strict-origin-when-cross-origin';
       iframe.style.cssText =
@@ -278,7 +286,22 @@
       offAbort = onAbort(() => cleanup(false));
       iframe.addEventListener('load', onLoad, { once: true });
       loadTimer = trackTimeout(startDwell, jitterMs(4500, 500));
-      iframe.src = targetUrl;
+      if (anchor) {
+        const hadTarget = anchor.hasAttribute('target');
+        const prevTarget = anchor.getAttribute('target');
+        anchor.target = frameName;
+        try {
+          anchor.click();
+        } finally {
+          if (hadTarget && prevTarget !== null) {
+            anchor.setAttribute('target', prevTarget);
+          } else {
+            anchor.removeAttribute('target');
+          }
+        }
+      } else {
+        iframe.src = targetUrl;
+      }
     });
   }
 
@@ -322,25 +345,98 @@
     }
   }
 
-  function extractRelatedQueries() {
+  function shuffleList(items) {
+    const arr = [...items];
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  function getCurrentPageQueryKey() {
+    try {
+      const q = new URL(location.href).searchParams.get('q') || '';
+      const clean = sanitizeAsciiQuery(q);
+      return clean ? clean.toLowerCase() : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function takeFallbackQuery(fallbackQueue, usedSet) {
+    while (Array.isArray(fallbackQueue) && fallbackQueue.length > 0) {
+      const clean = sanitizeAsciiQuery(fallbackQueue.shift());
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (usedSet.has(key)) continue;
+      return clean;
+    }
+    return '';
+  }
+
+  function extractBingPageQueries(limit = 32, excludeSet = new Set()) {
+    const targetLimit = Math.max(0, Math.floor(Number(limit) || 0));
+    if (targetLimit === 0) return [];
+
     const candidates = [];
     const seen = new Set();
-    document.querySelectorAll('.b_rs a, .b_rich a, .b_vlist2col a').forEach((el) => {
-      const clean = sanitizeAsciiQuery(el.textContent || '');
+    const addCandidate = (raw) => {
+      if (candidates.length >= targetLimit) return;
+      const clean = sanitizeAsciiQuery(raw);
       if (!clean) return;
       const key = clean.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        candidates.push(clean);
+      if (excludeSet.has(key) || seen.has(key)) return;
+      seen.add(key);
+      candidates.push(clean);
+    };
+
+    const relatedTexts = Array.from(
+      document.querySelectorAll('.b_rs a, .b_rich a, .b_vlist2col a'),
+      (el) => el.textContent || ''
+    );
+    for (const text of shuffleList(relatedTexts)) {
+      if (candidates.length >= targetLimit) break;
+      addCandidate(text);
+    }
+
+    if (candidates.length < targetLimit) {
+      const titleTexts = Array.from(
+        document.querySelectorAll('#b_results .b_algo h2 a, .b_algoheader > a, .df_als_q, .b_ans h2'),
+        (el) => el.textContent || ''
+      );
+      for (const text of shuffleList(titleTexts)) {
+        if (candidates.length >= targetLimit) break;
+        addCandidate(text);
       }
-    });
-    return candidates;
+    }
+
+    if (candidates.length < targetLimit) {
+      const snippetElements = shuffleList(
+        Array.from(document.querySelectorAll('.b_caption p, #b_results .b_algo p'))
+      );
+      for (const el of snippetElements) {
+        if (candidates.length >= targetLimit) break;
+        const words = (el.textContent || '').trim().split(/\s+/).filter(Boolean);
+        if (words.length < 2) continue;
+        let idx = 0;
+        while (idx < words.length && candidates.length < targetLimit) {
+          const sliceLen = skewedRandomInt(2, 5);
+          const chunk = words.slice(idx, idx + sliceLen).join(' ');
+          addCandidate(chunk);
+          idx += Math.max(2, sliceLen);
+        }
+      }
+    }
+
+    return candidates.slice(0, targetLimit);
   }
 
   async function performHumanScroll(budgetMs = 2400) {
     if (aborted || budgetMs < 400) return;
-    const steps = skewedRandomInt(2, 4);
+    const steps = document.hidden ? skewedRandomInt(2, 3) : skewedRandomInt(3, 5);
     const startedAt = Date.now();
+    let didScrollUp = false;
 
     for (let i = 0; i < steps; i += 1) {
       if (aborted) return;
@@ -348,10 +444,18 @@
       const remaining = budgetMs - elapsed;
       if (remaining < 250) break;
 
-      const isSmallUp = i > 0 && i === steps - 1 && Math.random() < 0.35;
-      const delta = isSmallUp
-        ? -skewedRandomInt(120, 280)
-        : skewedRandomInt(180, 480);
+      const shouldScrollUp =
+        i > 0 &&
+        window.scrollY > 150 &&
+        ((!didScrollUp && i === steps - 1) || Math.random() < 0.45);
+      const delta = shouldScrollUp
+        ? -skewedRandomInt(140, 360)
+        : i === 0
+          ? skewedRandomInt(200, 500)
+          : skewedRandomInt(160, 460);
+      if (shouldScrollUp) {
+        didScrollUp = true;
+      }
 
       try {
         window.scrollBy({ top: delta, behavior: 'smooth' });
@@ -374,18 +478,6 @@
       descriptor.set.call(input, value);
     } else {
       input.value = value;
-    }
-  }
-
-  function ensureSingleSearchFormParam(form) {
-    if (!form) return;
-    const formInputs = Array.from(
-      form.querySelectorAll('input[name="form"], input[name="FORM"]')
-    );
-    if (formInputs.length > 1) {
-      for (let i = 1; i < formInputs.length; i += 1) {
-        formInputs[i].remove();
-      }
     }
   }
 
@@ -417,34 +509,33 @@
     await sleepTracked(skewedRandomInt(120, 260));
     if (aborted) return;
 
-    for (let i = 0; i < cleanTerm.length; i += 1) {
-      if (aborted) return;
-      setNativeInputValue(input, cleanTerm.slice(0, i + 1));
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await sleepTracked(getTypingDelayMs(i));
-    }
-
-    if (aborted) return;
-    ensureSingleSearchFormParam(form);
-    await sleepTracked(skewedRandomInt(300, 850));
-    if (aborted) return;
-
-    const startHref = location.href;
-    try {
-      if (typeof form.requestSubmit === 'function') {
-        form.requestSubmit();
-      } else {
-        form.submit();
+    if (document.hidden) {
+      const chunkCount = cleanTerm.length > 10 ? 3 : 2;
+      const chunkSize = Math.max(1, Math.ceil(cleanTerm.length / chunkCount));
+      for (let pos = chunkSize; pos < cleanTerm.length; pos += chunkSize) {
+        if (aborted) return;
+        setNativeInputValue(input, cleanTerm.slice(0, pos));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleepTracked(skewedRandomInt(150, 320));
       }
-    } catch {
-      window.location.assign(buildSearchUrl(cleanTerm));
-      return;
+      if (aborted) return;
+      setNativeInputValue(input, cleanTerm);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      for (let i = 0; i < cleanTerm.length; i += 1) {
+        if (aborted) return;
+        setNativeInputValue(input, cleanTerm.slice(0, i + 1));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleepTracked(getTypingDelayMs(i));
+      }
     }
 
-    await sleepTracked(jitterMs(3500, 400));
-    if (!aborted && location.href === startHref) {
-      window.location.assign(buildSearchUrl(cleanTerm));
-    }
+    if (aborted) return;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await sleepTracked(skewedRandomInt(300, 750));
+    if (aborted) return;
+
+    window.location.assign(buildSearchUrl(cleanTerm));
   }
 
   async function getRuntime() {
@@ -455,6 +546,7 @@
         running: false,
         searches: [],
         fallbackQueries: [],
+        usedQueries: [],
         tabsToClose: [],
         nextTurnAt: null,
         restAtRemaining: [],
@@ -468,6 +560,7 @@
       running: Boolean(rt.running),
       searches: Array.isArray(rt.searches) ? rt.searches : [],
       fallbackQueries: Array.isArray(rt.fallbackQueries) ? rt.fallbackQueries : [],
+      usedQueries: Array.isArray(rt.usedQueries) ? rt.usedQueries : [],
       tabsToClose: Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [],
       nextTurnAt: typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null,
       restAtRemaining: Array.isArray(rt.restAtRemaining) ? rt.restAtRemaining : [],
@@ -505,6 +598,32 @@
 
   function saveRuntime(patch, expectedStartedAt = currentRunStartedAt) {
     return updateRuntimeForRun((current) => ({ ...current, ...patch }), expectedStartedAt);
+  }
+
+  function recordRecentQuery(term) {
+    const clean = sanitizeAsciiQuery(term);
+    if (!clean) return Promise.resolve();
+    return enqueueRuntimeOp(async () => {
+      const data = await chrome.storage.local.get('bingAutomationMeta');
+      const prevMeta =
+        data.bingAutomationMeta && typeof data.bingAutomationMeta === 'object'
+          ? data.bingAutomationMeta
+          : {};
+      const prevRecent = Array.isArray(prevMeta.recentQueries) ? prevMeta.recentQueries : [];
+      const key = clean.toLowerCase();
+      const updatedRecentQueries = [
+        ...prevRecent.filter(
+          (item) => typeof item === 'string' && item.trim() && item.trim().toLowerCase() !== key
+        ),
+        clean
+      ].slice(-RECENT_QUERY_HISTORY_LIMIT);
+      await chrome.storage.local.set({
+        bingAutomationMeta: {
+          ...prevMeta,
+          recentQueries: updatedRecentQueries
+        }
+      });
+    });
   }
 
   function waitForElements(selectors, callback, maxWaitMs = jitterMs(5000, 300), startedAt = Date.now()) {
@@ -562,43 +681,53 @@
     const searchOffset = Math.floor(Math.random() * 4) - 1;
     const maxSearches = Math.max(3, baseMaxSearches + searchOffset);
 
-    const relatedCandidates = extractRelatedQueries();
-    const fallbackCandidates = Array.isArray(initialRuntime?.fallbackQueries)
-      ? initialRuntime.fallbackQueries
+    const metaData = await chrome.storage.local.get('bingAutomationMeta');
+    const recentList = Array.isArray(metaData.bingAutomationMeta?.recentQueries)
+      ? metaData.bingAutomationMeta.recentQueries
       : [];
-    const seen = new Set();
-    try {
-      const seedParam = new URL(location.href).searchParams.get('q') || '';
-      const cleanSeed = sanitizeAsciiQuery(seedParam);
-      if (cleanSeed) {
-        seen.add(cleanSeed.toLowerCase());
+    const usedSet = new Set();
+    for (const item of recentList.slice(-RECENT_QUERY_HISTORY_LIMIT)) {
+      const cleanRecent = sanitizeAsciiQuery(item);
+      if (cleanRecent) {
+        usedSet.add(cleanRecent.toLowerCase());
       }
-    } catch {
-      // Ignore URL parse errors.
     }
-    const searches = [];
-
-    for (const raw of [...relatedCandidates, ...fallbackCandidates]) {
-      if (searches.length >= maxSearches) break;
-      const clean = sanitizeAsciiQuery(raw);
-      if (!clean) continue;
-      const key = clean.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      searches.push(clean);
+    const seedKey = getCurrentPageQueryKey();
+    if (seedKey) {
+      usedSet.add(seedKey);
     }
 
-    if (searches.length === 0) {
+    const bingQueries = extractBingPageQueries(maxSearches, usedSet);
+    const searches = [...bingQueries];
+    while (searches.length < maxSearches) {
+      searches.push('');
+    }
+
+    const remainingFallbacks = Array.isArray(initialRuntime?.fallbackQueries)
+      ? [...initialRuntime.fallbackQueries]
+      : [];
+    let nextSearchTerm = searches.shift();
+    if (!nextSearchTerm) {
+      nextSearchTerm = takeFallbackQuery(remainingFallbacks, usedSet);
+    }
+
+    if (!nextSearchTerm) {
       await saveRuntime({ running: false, searchDone: true, rewardsActive: false, searches: [] });
       return;
     }
 
+    usedSet.add(nextSearchTerm.toLowerCase());
+    await recordRecentQuery(nextSearchTerm);
+    const restAtRemaining = buildRestCheckpoints(searches.length, config);
+
     await saveRuntime({
       running: true,
-      searches: [],
+      searches,
+      fallbackQueries: remainingFallbacks,
+      usedQueries: Array.from(usedSet).slice(-RECENT_QUERY_HISTORY_LIMIT),
       tabsToClose: [],
-      nextTurnAt: null,
-      restAtRemaining: [],
+      nextTurnAt: Date.now() + (config.autoBingEarnPage ? 4500 : 2500),
+      restAtRemaining,
       searchDone: false,
       rewardsActive: false
     });
@@ -625,10 +754,6 @@
         if (aborted) return;
       }
     }
-
-    const nextSearchTerm = searches.pop();
-    const restAtRemaining = buildRestCheckpoints(searches.length, config);
-    await saveRuntime({ searches, restAtRemaining });
 
     let seedMarkedDone = false;
     for (let attempt = 0; attempt < 2 && !aborted; attempt += 1) {
@@ -774,24 +899,65 @@
           } else {
             await saveRuntime({ nextTurnAt: Date.now() + waitMs });
             if (useHumanScroll) {
-              const scrollBudget = Math.min(Math.max(800, Math.floor(waitMs * 0.35)), 3200);
+              const scrollBudget = Math.min(Math.max(1200, Math.floor(waitMs * 0.4)), 4500);
               await performHumanScroll(scrollBudget);
               if (aborted) return;
             }
 
             if (config.openRandomLink) {
               const remainingBeforeNext = Math.max(0, waitMs - (Date.now() - turnStartedAt));
-              const dwellMs = Math.min(
-                Math.max(2500, remainingBeforeNext - 1500),
-                getDwellMs(5500, 10500)
+              const dwellMs = Math.max(
+                2000,
+                Math.min(remainingBeforeNext - 2000, getDwellMs(5500, 10500))
               );
-              await openRandomSearchLink(isMobile, null, dwellMs);
+              openRandomSearchLink(isMobile, null, dwellMs).catch(() => {});
             }
           }
 
           if (aborted) return;
-          const nextTerm = searches.pop();
-          const estTypingMs = useHumanTyping && nextTerm ? Math.min(4500, nextTerm.length * 105) : 0;
+          const usedSet = new Set(
+            (Array.isArray(runtime.usedQueries) ? runtime.usedQueries : [])
+              .map((q) => String(q || '').toLowerCase())
+              .filter(Boolean)
+          );
+          const pageQueryKey = getCurrentPageQueryKey();
+          if (pageQueryKey) {
+            usedSet.add(pageQueryKey);
+          }
+          for (const queued of searches) {
+            if (queued) {
+              usedSet.add(String(queued).toLowerCase());
+            }
+          }
+
+          const emptySlots = searches.filter((q) => !q).length;
+          if (emptySlots > 0) {
+            const scraped = extractBingPageQueries(emptySlots, usedSet);
+            let scrapeIdx = 0;
+            for (let i = 0; i < searches.length && scrapeIdx < scraped.length; i += 1) {
+              if (!searches[i]) {
+                searches[i] = scraped[scrapeIdx];
+                scrapeIdx += 1;
+              }
+            }
+          }
+
+          const remainingFallbacks = Array.isArray(runtime.fallbackQueries)
+            ? [...runtime.fallbackQueries]
+            : [];
+          let nextTerm = searches.shift();
+          if (!nextTerm) {
+            nextTerm = takeFallbackQuery(remainingFallbacks, usedSet);
+          }
+          if (nextTerm) {
+            usedSet.add(nextTerm.toLowerCase());
+          }
+          const estTypingMs =
+            useHumanTyping && nextTerm
+              ? document.hidden
+                ? 2000
+                : Math.min(4000, nextTerm.length * 105)
+              : 0;
           const elapsed = Date.now() - turnStartedAt;
           const remainingWait = Math.max(0, waitMs - elapsed - estTypingMs);
           if (remainingWait > 0) {
@@ -806,7 +972,14 @@
             }
           }
 
-          await saveRuntime({ searches, nextTurnAt: null });
+          await saveRuntime({
+            searches,
+            fallbackQueries: remainingFallbacks,
+            usedQueries: Array.from(usedSet).slice(-RECENT_QUERY_HISTORY_LIMIT)
+          });
+          if (nextTerm) {
+            await recordRecentQuery(nextTerm);
+          }
           if (!aborted && nextTerm) {
             await navigateToNextSearch(nextTerm, useHumanTyping);
           }
@@ -972,38 +1145,8 @@
           if (aborted) return;
           dispatchHoverSignals(card);
 
-          let sameOrigin = false;
-          if (href) {
-            try {
-              sameOrigin = new URL(href).origin === location.origin;
-            } catch {
-              sameOrigin = false;
-            }
-          }
-
-          if (card.tagName === 'A' && href && sameOrigin) {
-            await openUrlInStealthFrame(href, skewedRandomInt(5000, 8500));
-          } else if (card.tagName === 'A') {
-            const rawTarget = (card.getAttribute('target') || '').trim().toLowerCase();
-            const needsBlankTarget =
-              !rawTarget || rawTarget === '_self' || rawTarget === '_parent' || rawTarget === '_top';
-            const hadTarget = card.hasAttribute('target');
-            const prevTarget = card.getAttribute('target');
-            if (needsBlankTarget) {
-              card.setAttribute('target', '_blank');
-            }
-            try {
-              card.click();
-            } finally {
-              if (needsBlankTarget) {
-                if (hadTarget && prevTarget !== null) {
-                  card.setAttribute('target', prevTarget);
-                } else {
-                  card.removeAttribute('target');
-                }
-              }
-            }
-            await sleepTracked(skewedRandomInt(2500, 4500));
+          if (card.tagName === 'A' && href) {
+            await openUrlInStealthFrame(href, skewedRandomInt(5000, 8500), card);
           } else {
             card.click();
             await sleepTracked(skewedRandomInt(2500, 4500));
@@ -1111,7 +1254,12 @@
       const tabToClose = latestRuntime.tabsToClose.find(matchesRewardsTabEntry);
 
       if (tabToClose) {
-        await saveRuntime({ nextTurnAt: Date.now() + tabToClose.timeout });
+        await updateRuntimeForRun((current) => ({
+          ...current,
+          ...(current.searchDone || current.devTestPage
+            ? { nextTurnAt: Date.now() + tabToClose.timeout }
+            : {})
+        }));
         await Promise.all([rewardCardsPromise, sleepTracked(tabToClose.timeout)]);
         if (aborted) return;
 
@@ -1137,7 +1285,7 @@
                   ...(currentTabId !== null ? { tabId: currentTabId } : {})
                 }
               ],
-              nextTurnAt: null
+              ...(current.searchDone || current.devTestPage ? { nextTurnAt: null } : {})
             };
           });
           if (updated) {
@@ -1164,7 +1312,7 @@
             ...current,
             rewardsActive: anyRewardsLeft,
             tabsToClose: remainingTabs,
-            nextTurnAt: null,
+            ...(shouldStop || current.searchDone || current.devTestPage ? { nextTurnAt: null } : {}),
             ...(shouldStop ? { running: false, devTestPage: null } : {})
           };
         });
@@ -1190,7 +1338,7 @@
             return {
               ...current,
               rewardsActive: false,
-              nextTurnAt: null,
+              ...(shouldStop || current.searchDone ? { nextTurnAt: null } : {}),
               ...(shouldStop ? { running: false, devTestPage: null } : {})
             };
           });

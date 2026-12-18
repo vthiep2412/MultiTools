@@ -2658,12 +2658,21 @@ async function runBingAutomation(source = 'manual') {
       ? localData.bingAutomationMeta
       : {};
   const baseMaxSearches = Math.max(3, Math.min(50, Number(state.automation.bing.maxSearches ?? 32)));
-  const { queries: pickedQueries, updatedRecentQueries } = pickUniqueQueries({
+  const { queries: pickedQueries } = pickUniqueQueries({
     count: baseMaxSearches + 8,
-    recentQueries: prevMeta.recentQueries
+    recentQueries: prevMeta.recentQueries,
+    maxHistory: 200
   });
   const seed = pickedQueries[0] || 'latest world news today';
   const fallbackQueries = pickedQueries.slice(1);
+  const prevRecent = Array.isArray(prevMeta.recentQueries) ? prevMeta.recentQueries : [];
+  const seedKey = seed.toLowerCase();
+  const nextRecentQueries = [
+    ...prevRecent.filter(
+      (q) => typeof q === 'string' && q.trim() && q.trim().toLowerCase() !== seedKey
+    ),
+    seed
+  ].slice(-200);
 
   setCachedBingRunning(true);
   await chrome.storage.local.set({
@@ -2681,7 +2690,7 @@ async function runBingAutomation(source = 'manual') {
       ...prevMeta,
       lastRunAt: startedAt,
       lastRunType: source,
-      recentQueries: updatedRecentQueries
+      recentQueries: nextRecentQueries
     }
   });
   const runEpoch = bingRunEpoch;

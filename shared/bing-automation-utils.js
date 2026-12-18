@@ -181,7 +181,7 @@ export function pickUniqueQueries({
   count,
   candidates = [],
   recentQueries = [],
-  maxHistory = 150,
+  maxHistory = 200,
   rng = Math.random
 } = {}) {
   const targetCount = Math.max(0, Math.floor(Number(count) || 0));
@@ -241,7 +241,7 @@ export function pickUniqueQueries({
     mergedHistory.push(q);
   }
 
-  const historyLimit = Math.max(1, Math.floor(Number(maxHistory) || 150));
+  const historyLimit = Math.max(1, Math.floor(Number(maxHistory) || 200));
   const updatedRecentQueries = mergedHistory.slice(-historyLimit);
 
   return {
