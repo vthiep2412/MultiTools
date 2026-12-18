@@ -17,9 +17,11 @@ import {
 } from './shared/update-checker.js';
 import {
   RECENT_QUERY_HISTORY_LIMIT,
+  applyBingRuntimeOperation,
   buildBingSearchUrl,
   getNextJitteredAlarmTimestamp,
   isBingRewardsUrl,
+  normalizeBingRuntime,
   pickUniqueQueries,
   sanitizeSearchQuery
 } from './shared/bing-automation-utils.js';
@@ -2316,10 +2318,10 @@ function enqueueBingAutomationSync({ afterScheduledRun = false } = {}) {
     }
 
     if (!enabled) {
+      const { runEpoch, done: tabsResetDone } = resetBingAutomationTabs();
       setCachedBingRunning(false);
-      await chrome.storage.local.set({
-        bingAutomationRuntime: { running: false, searches: [], tabsToClose: [] }
-      });
+      await tabsResetDone;
+      await commitStoppedBingRuntime(runEpoch);
     }
 
     return { ok: true };
@@ -2340,12 +2342,31 @@ const bingChildCloseTimers = new Map();
 const bingSeedDoneTabIds = new Set();
 let bingRunEpoch = 0;
 let bingTabsQueue = Promise.resolve();
-let bingMetaQueue = Promise.resolve();
+let bingStateQueue = Promise.resolve();
 
-function enqueueBingMetaOp(fn) {
-  const next = bingMetaQueue.then(fn, fn);
-  bingMetaQueue = next.catch(() => {});
+function enqueueBingStateOp(fn) {
+  const next = bingStateQueue.then(fn, fn);
+  bingStateQueue = next.catch(() => {});
   return next;
+}
+
+function commitStoppedBingRuntime(expectedEpoch = null) {
+  return enqueueBingStateOp(async () => {
+    if (expectedEpoch !== null && bingRunEpoch !== expectedEpoch) {
+      return false;
+    }
+    setCachedBingRunning(false);
+    await chrome.storage.local.set({
+      bingAutomationRuntime: {
+        running: false,
+        searches: [],
+        fallbackQueries: [],
+        tabsToClose: [],
+        nextTurnAt: null
+      }
+    });
+    return true;
+  });
 }
 
 function jitterAutomationMs(baseMs, spreadMs = 500) {
@@ -2493,9 +2514,9 @@ function clearBingChildTimer(tabId) {
   bingChildCloseTimers.delete(tabId);
 }
 
-function clearAllBingAutomationTabs() {
-  bingRunEpoch += 1;
-  return enqueueBingTabsOp(async () => {
+function resetBingAutomationTabs() {
+  const runEpoch = (bingRunEpoch += 1);
+  const done = enqueueBingTabsOp(async () => {
     const prev = await getBingAutomationTabs();
     const clearedChildIds = [...prev.childTabIds];
     bingSeedDoneTabIds.clear();
@@ -2505,6 +2526,7 @@ function clearAllBingAutomationTabs() {
     await saveBingAutomationTabs({ ownerTabs: {}, childTabIds: [] });
     return clearedChildIds;
   });
+  return { runEpoch, done };
 }
 
 function scheduleBingChildTabClose(tabId, delayMs = jitterAutomationMs(5000)) {
@@ -2549,14 +2571,14 @@ function trackBingChildTab(tabId, alreadyComplete = false) {
   });
 }
 
-function removeTrackedBingTab(tabId) {
+async function removeTrackedBingTab(tabId) {
   clearBingChildTimer(tabId);
   bingSeedDoneTabIds.delete(tabId);
-  return enqueueBingTabsOp(async () => {
+  const removal = await enqueueBingTabsOp(async () => {
     const tabs = await getBingAutomationTabs();
     const key = String(tabId);
     const removedRole = tabs.ownerTabs[key];
-    if (!removedRole && !tabs.childTabIds.includes(tabId)) return;
+    if (!removedRole && !tabs.childTabIds.includes(tabId)) return null;
     delete tabs.ownerTabs[key];
     const nextTabs = {
       ownerTabs: tabs.ownerTabs,
@@ -2565,54 +2587,62 @@ function removeTrackedBingTab(tabId) {
     await saveBingAutomationTabs(nextTabs);
 
     const remainingRoles = Object.values(nextTabs.ownerTabs);
-    const hasSearchOwner = remainingRoles.includes('seed') || remainingRoles.includes('search');
-    const hasRewardsOwner = remainingRoles.includes('rewards');
+    return {
+      removedRole,
+      hasSearchOwner: remainingRoles.includes('seed') || remainingRoles.includes('search'),
+      hasRewardsOwner: remainingRoles.includes('rewards'),
+      epochAtRemoval: bingRunEpoch
+    };
+  });
+  if (!removal) return;
 
-    if (removedRole === 'rewards' && !hasRewardsOwner) {
-      const localData = await chrome.storage.local.get('bingAutomationRuntime');
-      const rt = localData.bingAutomationRuntime;
-      if (rt && rt.running) {
-        const prevTabsToClose = Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [];
-        const remainingTabsToClose = prevTabsToClose.filter(
-          (entry) => !String(entry?.url || '').startsWith('https://rewards.bing.com/')
-        );
-        const remainingSearches = Array.isArray(rt.searches) ? rt.searches : [];
-        const nextSearchDone = Boolean(rt.searchDone) || (!hasSearchOwner && remainingSearches.length === 0);
-        const shouldStop =
-          nextSearchDone &&
-          remainingSearches.length === 0 &&
-          remainingTabsToClose.length === 0 &&
-          !hasSearchOwner;
-        if (shouldStop) {
-          setCachedBingRunning(false);
-        }
-        await chrome.storage.local.set({
-          bingAutomationRuntime: {
-            ...rt,
-            rewardsActive: false,
-            searchDone: nextSearchDone,
-            tabsToClose: remainingTabsToClose,
-            ...(shouldStop ? { running: false, nextTurnAt: null, devTestPage: null } : {})
-          }
-        });
+  const { removedRole, hasSearchOwner, hasRewardsOwner, epochAtRemoval } = removal;
+  const needsRewardsCleanup = removedRole === 'rewards' && !hasRewardsOwner;
+  const needsSearchCleanup = (removedRole === 'seed' || removedRole === 'search') && !hasSearchOwner;
+  if (!needsRewardsCleanup && !needsSearchCleanup) return;
+
+  await enqueueBingStateOp(async () => {
+    if (bingRunEpoch !== epochAtRemoval) return;
+    const localData = await chrome.storage.local.get('bingAutomationRuntime');
+    if (bingRunEpoch !== epochAtRemoval) return;
+    const rawRt = localData.bingAutomationRuntime;
+    if (!rawRt || !rawRt.running) return;
+    const rt = normalizeBingRuntime(rawRt);
+
+    if (needsRewardsCleanup) {
+      const remainingTabsToClose = rt.tabsToClose.filter(
+        (entry) => !String(entry?.url || '').startsWith('https://rewards.bing.com/')
+      );
+      const nextSearchDone = Boolean(rt.searchDone) || (!hasSearchOwner && rt.searches.length === 0);
+      const shouldStop =
+        nextSearchDone &&
+        rt.searches.length === 0 &&
+        remainingTabsToClose.length === 0 &&
+        !hasSearchOwner;
+      if (shouldStop) {
+        setCachedBingRunning(false);
       }
-    } else if ((removedRole === 'seed' || removedRole === 'search') && !hasSearchOwner) {
-      const localData = await chrome.storage.local.get('bingAutomationRuntime');
-      const rt = localData.bingAutomationRuntime;
-      if (rt && rt.running) {
-        const remainingTabsToClose = Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [];
-        const shouldStop = !rt.rewardsActive && !hasRewardsOwner && remainingTabsToClose.length === 0;
-        if (shouldStop) {
-          setCachedBingRunning(false);
+      await chrome.storage.local.set({
+        bingAutomationRuntime: {
+          ...rt,
+          rewardsActive: false,
+          searchDone: nextSearchDone,
+          tabsToClose: remainingTabsToClose,
+          ...(shouldStop ? { running: false, nextTurnAt: null, devTestPage: null } : {})
         }
-        await chrome.storage.local.set({
-          bingAutomationRuntime: {
-            ...rt,
-            searchDone: true,
-            ...(shouldStop ? { running: false, nextTurnAt: null, devTestPage: null } : {})
-          }
-        });
+      });
+    } else if (needsSearchCleanup) {
+      const shouldStop = !rt.rewardsActive && !hasRewardsOwner && rt.tabsToClose.length === 0;
+      if (shouldStop) {
+        setCachedBingRunning(false);
       }
+      await chrome.storage.local.set({
+        bingAutomationRuntime: {
+          ...rt,
+          searchDone: true,
+          ...(shouldStop ? { running: false, nextTurnAt: null, devTestPage: null } : {})
+        }
+      });
     }
   });
 }
@@ -2659,15 +2689,18 @@ async function runBingAutomation(source = 'manual') {
     return { ok: false, error: 'Bing Automate is disabled.' };
   }
   await enqueueBingAutomationSync({ afterScheduledRun: source === 'scheduled' });
-  await clearAllBingAutomationTabs();
+  const { runEpoch, done: tabsResetDone } = resetBingAutomationTabs();
   const startedAt = Date.now();
-  const runEpoch = bingRunEpoch;
+  await tabsResetDone;
   const baseMaxSearches = Math.max(3, Math.min(50, Number(state.automation.bing.maxSearches ?? 32)));
-  const initialized = await enqueueBingMetaOp(async () => {
+  const initialized = await enqueueBingStateOp(async () => {
     if (bingRunEpoch !== runEpoch) {
       return false;
     }
     const localData = await chrome.storage.local.get('bingAutomationMeta');
+    if (bingRunEpoch !== runEpoch) {
+      return false;
+    }
     const prevMeta =
       localData.bingAutomationMeta && typeof localData.bingAutomationMeta === 'object'
         ? localData.bingAutomationMeta
@@ -2688,6 +2721,9 @@ async function runBingAutomation(source = 'manual') {
       seed
     ].slice(-RECENT_QUERY_HISTORY_LIMIT);
 
+    if (bingRunEpoch !== runEpoch) {
+      return false;
+    }
     setCachedBingRunning(true);
     await chrome.storage.local.set({
       bingAutomationRuntime: {
@@ -2721,41 +2757,20 @@ async function runBingAutomation(source = 'manual') {
       runEpoch
     });
     if (!tab) {
-      if (bingRunEpoch === runEpoch) {
-        setCachedBingRunning(false);
-        await chrome.storage.local.set({
-          bingAutomationRuntime: {
-            running: false,
-            searches: [],
-            fallbackQueries: [],
-            tabsToClose: [],
-            nextTurnAt: null
-          }
-        });
-      }
+      await commitStoppedBingRuntime(runEpoch);
       return { ok: false, error: 'Failed to launch Bing seed tab.' };
     }
     return { ok: true, tabId: tab.id };
   } catch (err) {
-    if (bingRunEpoch === runEpoch) {
-      setCachedBingRunning(false);
-      await chrome.storage.local.set({
-        bingAutomationRuntime: {
-          running: false,
-          searches: [],
-          fallbackQueries: [],
-          tabsToClose: [],
-          nextTurnAt: null
-        }
-      });
-    }
+    await commitStoppedBingRuntime(runEpoch);
     return { ok: false, error: err?.message || String(err) };
   }
 }
 
 async function stopBingAutomation() {
-  const childIds = await clearAllBingAutomationTabs();
+  const { runEpoch, done: tabsResetDone } = resetBingAutomationTabs();
   setCachedBingRunning(false);
+  const childIds = await tabsResetDone;
   await Promise.allSettled(
     childIds.map(async (id) => {
       const tab = await chrome.tabs.get(id).catch(() => null);
@@ -2764,15 +2779,7 @@ async function stopBingAutomation() {
       }
     })
   );
-  await chrome.storage.local.set({
-    bingAutomationRuntime: {
-      running: false,
-      searches: [],
-      fallbackQueries: [],
-      tabsToClose: [],
-      nextTurnAt: null
-    }
-  });
+  await commitStoppedBingRuntime(runEpoch);
   return { ok: true };
 }
 
@@ -2794,26 +2801,35 @@ async function runBingPageTest(page) {
     return { ok: false, error: 'Bing Automate is disabled.' };
   }
   await enqueueBingAutomationSync();
-  await clearAllBingAutomationTabs();
+  const { runEpoch, done: tabsResetDone } = resetBingAutomationTabs();
   const startedAt = Date.now();
+  await tabsResetDone;
   const tabsToClose = state.automation.bing.autoCloseWhenDone
     ? [{ url: targetUrl, timeout: jitterAutomationMs(5000, 500) }]
     : [];
-  setCachedBingRunning(true);
-  await chrome.storage.local.set({
-    bingAutomationRuntime: {
-      running: true,
-      searches: [],
-      fallbackQueries: [],
-      tabsToClose,
-      nextTurnAt: null,
-      startedAt,
-      searchDone: true,
-      rewardsActive: true,
-      devTestPage: page
+  const initialized = await enqueueBingStateOp(async () => {
+    if (bingRunEpoch !== runEpoch) {
+      return false;
     }
+    setCachedBingRunning(true);
+    await chrome.storage.local.set({
+      bingAutomationRuntime: {
+        running: true,
+        searches: [],
+        fallbackQueries: [],
+        tabsToClose,
+        nextTurnAt: null,
+        startedAt,
+        searchDone: true,
+        rewardsActive: true,
+        devTestPage: page
+      }
+    });
+    return true;
   });
-  const runEpoch = bingRunEpoch;
+  if (!initialized) {
+    return { ok: false, error: 'Automation run superseded.' };
+  }
   try {
     const tab = await createAndRegisterBingTab({
       url: targetUrl,
@@ -2822,34 +2838,12 @@ async function runBingPageTest(page) {
       runEpoch
     });
     if (!tab) {
-      if (bingRunEpoch === runEpoch) {
-        setCachedBingRunning(false);
-        await chrome.storage.local.set({
-          bingAutomationRuntime: {
-            running: false,
-            searches: [],
-            fallbackQueries: [],
-            tabsToClose: [],
-            nextTurnAt: null
-          }
-        });
-      }
+      await commitStoppedBingRuntime(runEpoch);
       return { ok: false, error: 'Failed to launch Rewards test tab.' };
     }
     return { ok: true, tabId: tab.id };
   } catch (err) {
-    if (bingRunEpoch === runEpoch) {
-      setCachedBingRunning(false);
-      await chrome.storage.local.set({
-        bingAutomationRuntime: {
-          running: false,
-          searches: [],
-          fallbackQueries: [],
-          tabsToClose: [],
-          nextTurnAt: null
-        }
-      });
-    }
+    await commitStoppedBingRuntime(runEpoch);
     return { ok: false, error: err?.message || String(err) };
   }
 }
@@ -3568,7 +3562,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         const senderEpoch = bingRunEpoch;
-        const recorded = await enqueueBingMetaOp(async () => {
+        const recorded = await enqueueBingStateOp(async () => {
           if (bingRunEpoch !== senderEpoch || !(await ensureBingRunningCached())) {
             return false;
           }
@@ -3576,6 +3570,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             'bingAutomationMeta',
             'bingAutomationRuntime'
           ]);
+          if (bingRunEpoch !== senderEpoch || !(await ensureBingRunningCached())) {
+            return false;
+          }
           const runtime = data.bingAutomationRuntime;
           const currentStartedAt =
             typeof runtime?.startedAt === 'number' ? runtime.startedAt : null;
@@ -3604,6 +3601,57 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return true;
         });
         sendResponse({ ok: recorded });
+        return;
+      }
+
+      if (message.type === 'UPDATE_BING_RUNTIME') {
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          typeof sender.tab?.id !== 'number' ||
+          !(await ensureBingRunningCached())
+        ) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const tracked = await getBingAutomationTabs();
+        if (!isBingOwnerTabInMap(tracked, sender.tab.id)) {
+          sendResponse({ ok: false, error: 'Unauthorized sender tab.' });
+          return;
+        }
+        const expectedStartedAt =
+          typeof message.startedAt === 'number' && Number.isFinite(message.startedAt)
+            ? message.startedAt
+            : null;
+        if (expectedStartedAt === null) {
+          sendResponse({ ok: false, error: 'Missing run timestamp.' });
+          return;
+        }
+        const senderEpoch = bingRunEpoch;
+        const result = await enqueueBingStateOp(async () => {
+          if (bingRunEpoch !== senderEpoch || !(await ensureBingRunningCached())) {
+            return null;
+          }
+          const data = await chrome.storage.local.get('bingAutomationRuntime');
+          if (bingRunEpoch !== senderEpoch || !(await ensureBingRunningCached())) {
+            return null;
+          }
+          const current = normalizeBingRuntime(data.bingAutomationRuntime);
+          if (!current.running || current.startedAt !== expectedStartedAt) {
+            return null;
+          }
+          const applied = applyBingRuntimeOperation(current, message.op);
+          if (!applied) return null;
+          if (!applied.changed) {
+            return applied.runtime;
+          }
+          if (!applied.runtime.running) {
+            setCachedBingRunning(false);
+          }
+          await chrome.storage.local.set({ bingAutomationRuntime: applied.runtime });
+          return applied.runtime;
+        });
+        sendResponse({ ok: Boolean(result), runtime: result });
         return;
       }
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   BING_QUERY_BANK,
   RECENT_QUERY_HISTORY_LIMIT,
+  applyBingRuntimeOperation,
   buildBingSearchUrl,
   getDwellMs,
   getNextJitteredAlarmTimestamp,
@@ -146,5 +147,57 @@ describe('bing-automation-utils', () => {
     expect(isBingRewardsUrl('https://rewards.bing.com/earn')).toBe(true);
     expect(isBingRewardsUrl('https://evil-bing.com/earn')).toBe(false);
     expect(isBingRewardsUrl('http://localhost/test')).toBe(false);
+  });
+
+  test('applyBingRuntimeOperation preserves search deadline during concurrent rewards updates', () => {
+    const searchActiveState = {
+      running: true,
+      searches: ['quantum computing', 'solar battery'],
+      fallbackQueries: ['ocean currents'],
+      usedQueries: ['alpha'],
+      tabsToClose: [{ url: 'https://rewards.bing.com/earn', timeout: 5000, tabId: 42 }],
+      nextTurnAt: 1700000012345,
+      restAtRemaining: [5],
+      startedAt: 1700000000000,
+      searchDone: false,
+      rewardsActive: true,
+      devTestPage: null
+    };
+
+    const setDeadlineRes = applyBingRuntimeOperation(searchActiveState, {
+      type: 'rewardsSetDeadline',
+      nextTurnAt: 1700000099999
+    });
+    expect(setDeadlineRes?.changed).toBe(false);
+    expect(setDeadlineRes?.runtime.nextTurnAt).toBe(1700000012345);
+
+    const advanceRes = applyBingRuntimeOperation(searchActiveState, {
+      type: 'rewardsAdvanceToDashboard',
+      tabToClose: { url: 'https://rewards.bing.com/earn', tabId: 42 },
+      nextEntry: { url: 'https://rewards.bing.com/dashboard', timeout: 5000, tabId: 42 }
+    });
+    expect(advanceRes?.changed).toBe(true);
+    expect(advanceRes?.runtime.nextTurnAt).toBe(1700000012345);
+    expect(advanceRes?.runtime.searches).toEqual(['quantum computing', 'solar battery']);
+    expect(advanceRes?.runtime.usedQueries).toEqual(['alpha']);
+    expect(advanceRes?.runtime.tabsToClose.length).toBe(1);
+    expect(advanceRes?.runtime.tabsToClose[0].url).toBe('https://rewards.bing.com/dashboard');
+
+    const finishSearchRes = applyBingRuntimeOperation(advanceRes?.runtime, {
+      type: 'finishSearch',
+      requireEmptySearches: false,
+      clearSearches: true
+    });
+    expect(finishSearchRes?.runtime.running).toBe(true);
+    expect(finishSearchRes?.runtime.searchDone).toBe(true);
+    expect(finishSearchRes?.runtime.nextTurnAt).toBeNull();
+
+    const completeRewardsRes = applyBingRuntimeOperation(finishSearchRes?.runtime, {
+      type: 'rewardsCompleteTab',
+      tabToClose: { url: 'https://rewards.bing.com/dashboard', tabId: 42 }
+    });
+    expect(completeRewardsRes?.runtime.rewardsActive).toBe(false);
+    expect(completeRewardsRes?.runtime.tabsToClose).toEqual([]);
+    expect(completeRewardsRes?.runtime.running).toBe(false);
   });
 });

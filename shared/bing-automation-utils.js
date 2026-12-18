@@ -317,3 +317,184 @@ export function getNextJitteredAlarmTimestamp(
   }
   return target.getTime() + offset;
 }
+
+const RUNTIME_PATCH_KEYS = [
+  'running',
+  'searches',
+  'fallbackQueries',
+  'usedQueries',
+  'tabsToClose',
+  'nextTurnAt',
+  'restAtRemaining',
+  'searchDone',
+  'rewardsActive',
+  'devTestPage'
+];
+
+function matchesTabToCloseEntry(entry, target) {
+  if (!entry || !target) return false;
+  if (target.tabId != null) {
+    return entry.tabId === target.tabId;
+  }
+  return entry.url === target.url;
+}
+
+/**
+ * Normalizes a persisted bingAutomationRuntime record into a consistent object shape.
+ */
+export function normalizeBingRuntime(rt) {
+  if (!rt || typeof rt !== 'object') {
+    return {
+      running: false,
+      searches: [],
+      fallbackQueries: [],
+      usedQueries: [],
+      tabsToClose: [],
+      nextTurnAt: null,
+      restAtRemaining: [],
+      startedAt: null,
+      searchDone: false,
+      rewardsActive: false,
+      devTestPage: null
+    };
+  }
+  return {
+    running: Boolean(rt.running),
+    searches: Array.isArray(rt.searches) ? rt.searches : [],
+    fallbackQueries: Array.isArray(rt.fallbackQueries) ? rt.fallbackQueries : [],
+    usedQueries: Array.isArray(rt.usedQueries) ? rt.usedQueries : [],
+    tabsToClose: Array.isArray(rt.tabsToClose) ? rt.tabsToClose : [],
+    nextTurnAt: typeof rt.nextTurnAt === 'number' ? rt.nextTurnAt : null,
+    restAtRemaining: Array.isArray(rt.restAtRemaining) ? rt.restAtRemaining : [],
+    startedAt: typeof rt.startedAt === 'number' ? rt.startedAt : null,
+    searchDone: Boolean(rt.searchDone),
+    rewardsActive: Boolean(rt.rewardsActive),
+    devTestPage: rt.devTestPage ?? null
+  };
+}
+
+/**
+ * Applies an atomic Bing runtime transition against the latest normalized runtime state.
+ * Returns null if the operation is unrecognized, or { runtime, changed } otherwise.
+ */
+export function applyBingRuntimeOperation(rawCurrent, op) {
+  const current = normalizeBingRuntime(rawCurrent);
+  if (!op || typeof op !== 'object') return null;
+
+  switch (op.type) {
+    case 'patch': {
+      const patch = op.patch && typeof op.patch === 'object' ? op.patch : null;
+      if (!patch) return null;
+      const filtered = {};
+      for (const key of RUNTIME_PATCH_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(patch, key)) {
+          filtered[key] = patch[key];
+        }
+      }
+      return {
+        changed: true,
+        runtime: normalizeBingRuntime({ ...current, ...filtered })
+      };
+    }
+    case 'addTabToClose': {
+      if (!op.entry || typeof op.entry !== 'object') return null;
+      return {
+        changed: true,
+        runtime: {
+          ...current,
+          rewardsActive: op.rewardsActive !== undefined ? Boolean(op.rewardsActive) : true,
+          tabsToClose: [...current.tabsToClose, op.entry]
+        }
+      };
+    }
+    case 'finishSearch': {
+      const searches = op.clearSearches ? [] : current.searches;
+      const fallbackQueries = Array.isArray(op.fallbackQueries)
+        ? op.fallbackQueries
+        : current.fallbackQueries;
+      const usedQueries = Array.isArray(op.usedQueries) ? op.usedQueries : current.usedQueries;
+      const shouldStop =
+        !current.rewardsActive &&
+        (!op.requireEmptySearches || searches.length === 0) &&
+        current.tabsToClose.length === 0;
+      return {
+        changed: true,
+        runtime: {
+          ...current,
+          searches,
+          fallbackQueries,
+          usedQueries,
+          searchDone: true,
+          nextTurnAt: null,
+          ...(shouldStop ? { running: false, devTestPage: null } : {})
+        }
+      };
+    }
+    case 'rewardsSetDeadline': {
+      if (!current.searchDone && !current.devTestPage) {
+        return { changed: false, runtime: current };
+      }
+      const nextTurnAt =
+        typeof op.nextTurnAt === 'number' && Number.isFinite(op.nextTurnAt)
+          ? op.nextTurnAt
+          : current.nextTurnAt;
+      return {
+        changed: true,
+        runtime: { ...current, nextTurnAt }
+      };
+    }
+    case 'rewardsAdvanceToDashboard': {
+      if (!op.tabToClose || !op.nextEntry) return null;
+      const remainingTabs = current.tabsToClose.filter(
+        (tab) => !matchesTabToCloseEntry(tab, op.tabToClose)
+      );
+      return {
+        changed: true,
+        runtime: {
+          ...current,
+          rewardsActive: true,
+          tabsToClose: [...remainingTabs, op.nextEntry],
+          ...(current.searchDone || current.devTestPage ? { nextTurnAt: null } : {})
+        }
+      };
+    }
+    case 'rewardsCompleteTab': {
+      if (!op.tabToClose) return null;
+      const remainingTabs = current.tabsToClose.filter(
+        (tab) => !matchesTabToCloseEntry(tab, op.tabToClose)
+      );
+      const anyRewardsLeft = remainingTabs.some((tab) =>
+        String(tab?.url || '').startsWith('https://rewards.bing.com/')
+      );
+      const shouldStop =
+        !anyRewardsLeft &&
+        Boolean(current.searchDone) &&
+        current.searches.length === 0 &&
+        remainingTabs.length === 0;
+      return {
+        changed: true,
+        runtime: {
+          ...current,
+          rewardsActive: anyRewardsLeft,
+          tabsToClose: remainingTabs,
+          ...(shouldStop || current.searchDone || current.devTestPage ? { nextTurnAt: null } : {}),
+          ...(shouldStop ? { running: false, devTestPage: null } : {})
+        }
+      };
+    }
+    case 'rewardsCompleteNoClose': {
+      const shouldStop = Boolean(current.searchDone) && current.tabsToClose.length === 0;
+      return {
+        changed: true,
+        runtime: {
+          ...current,
+          rewardsActive: false,
+          ...(shouldStop || current.searchDone ? { nextTurnAt: null } : {}),
+          ...(shouldStop ? { running: false, devTestPage: null } : {})
+        }
+      };
+    }
+    default:
+      return null;
+  }
+}
