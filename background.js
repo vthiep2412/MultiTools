@@ -16,10 +16,12 @@ import {
   fetchLatestReleaseInfo
 } from './shared/update-checker.js';
 import {
+  RECENT_QUERY_HISTORY_LIMIT,
   buildBingSearchUrl,
   getNextJitteredAlarmTimestamp,
   isBingRewardsUrl,
-  pickUniqueQueries
+  pickUniqueQueries,
+  sanitizeSearchQuery
 } from './shared/bing-automation-utils.js';
 import './content/bypass-rules-data.js';
 
@@ -2338,6 +2340,13 @@ const bingChildCloseTimers = new Map();
 const bingSeedDoneTabIds = new Set();
 let bingRunEpoch = 0;
 let bingTabsQueue = Promise.resolve();
+let bingMetaQueue = Promise.resolve();
+
+function enqueueBingMetaOp(fn) {
+  const next = bingMetaQueue.then(fn, fn);
+  bingMetaQueue = next.catch(() => {});
+  return next;
+}
 
 function jitterAutomationMs(baseMs, spreadMs = 500) {
   const delta = Math.floor(Math.random() * (spreadMs * 2 + 1)) - spreadMs;
@@ -2652,48 +2661,58 @@ async function runBingAutomation(source = 'manual') {
   await enqueueBingAutomationSync({ afterScheduledRun: source === 'scheduled' });
   await clearAllBingAutomationTabs();
   const startedAt = Date.now();
-  const localData = await chrome.storage.local.get('bingAutomationMeta');
-  const prevMeta =
-    localData.bingAutomationMeta && typeof localData.bingAutomationMeta === 'object'
-      ? localData.bingAutomationMeta
-      : {};
-  const baseMaxSearches = Math.max(3, Math.min(50, Number(state.automation.bing.maxSearches ?? 32)));
-  const { queries: pickedQueries } = pickUniqueQueries({
-    count: baseMaxSearches + 8,
-    recentQueries: prevMeta.recentQueries,
-    maxHistory: 200
-  });
-  const seed = pickedQueries[0] || 'latest world news today';
-  const fallbackQueries = pickedQueries.slice(1);
-  const prevRecent = Array.isArray(prevMeta.recentQueries) ? prevMeta.recentQueries : [];
-  const seedKey = seed.toLowerCase();
-  const nextRecentQueries = [
-    ...prevRecent.filter(
-      (q) => typeof q === 'string' && q.trim() && q.trim().toLowerCase() !== seedKey
-    ),
-    seed
-  ].slice(-200);
-
-  setCachedBingRunning(true);
-  await chrome.storage.local.set({
-    bingAutomationRuntime: {
-      running: true,
-      searches: [],
-      fallbackQueries,
-      tabsToClose: [],
-      nextTurnAt: null,
-      startedAt,
-      searchDone: false,
-      rewardsActive: false
-    },
-    bingAutomationMeta: {
-      ...prevMeta,
-      lastRunAt: startedAt,
-      lastRunType: source,
-      recentQueries: nextRecentQueries
-    }
-  });
   const runEpoch = bingRunEpoch;
+  const baseMaxSearches = Math.max(3, Math.min(50, Number(state.automation.bing.maxSearches ?? 32)));
+  const initialized = await enqueueBingMetaOp(async () => {
+    if (bingRunEpoch !== runEpoch) {
+      return false;
+    }
+    const localData = await chrome.storage.local.get('bingAutomationMeta');
+    const prevMeta =
+      localData.bingAutomationMeta && typeof localData.bingAutomationMeta === 'object'
+        ? localData.bingAutomationMeta
+        : {};
+    const { queries: pickedQueries } = pickUniqueQueries({
+      count: baseMaxSearches + 8,
+      recentQueries: prevMeta.recentQueries,
+      maxHistory: RECENT_QUERY_HISTORY_LIMIT
+    });
+    const seed = pickedQueries[0] || 'latest world news today';
+    const fallbackQueries = pickedQueries.slice(1);
+    const prevRecent = Array.isArray(prevMeta.recentQueries) ? prevMeta.recentQueries : [];
+    const seedKey = seed.toLowerCase();
+    const nextRecentQueries = [
+      ...prevRecent.filter(
+        (q) => typeof q === 'string' && q.trim() && q.trim().toLowerCase() !== seedKey
+      ),
+      seed
+    ].slice(-RECENT_QUERY_HISTORY_LIMIT);
+
+    setCachedBingRunning(true);
+    await chrome.storage.local.set({
+      bingAutomationRuntime: {
+        running: true,
+        searches: [],
+        fallbackQueries,
+        tabsToClose: [],
+        nextTurnAt: null,
+        startedAt,
+        searchDone: false,
+        rewardsActive: false
+      },
+      bingAutomationMeta: {
+        ...prevMeta,
+        lastRunAt: startedAt,
+        lastRunType: source,
+        recentQueries: nextRecentQueries
+      }
+    });
+    return seed;
+  });
+  if (!initialized) {
+    return { ok: false, error: 'Automation run superseded.' };
+  }
+  const seed = initialized;
   try {
     const tab = await createAndRegisterBingTab({
       url: buildBingSearchUrl(seed),
@@ -3517,6 +3536,74 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         bingSeedDoneTabIds.add(sender.tab.id);
         await setBingOwnerTabRole(sender.tab.id, 'search');
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (message.type === 'RECORD_BING_RECENT_QUERY') {
+        if (
+          sender.id !== chrome.runtime.id ||
+          sender.frameId !== 0 ||
+          typeof sender.tab?.id !== 'number' ||
+          !(await ensureBingRunningCached())
+        ) {
+          sendResponse({ ok: false, error: 'Unauthorized.' });
+          return;
+        }
+        const tracked = await getBingAutomationTabs();
+        if (!isBingOwnerTabInMap(tracked, sender.tab.id)) {
+          sendResponse({ ok: false, error: 'Unauthorized sender tab.' });
+          return;
+        }
+        const expectedStartedAt =
+          typeof message.startedAt === 'number' && Number.isFinite(message.startedAt)
+            ? message.startedAt
+            : null;
+        if (expectedStartedAt === null) {
+          sendResponse({ ok: false, error: 'Missing run timestamp.' });
+          return;
+        }
+        const clean = sanitizeSearchQuery(message.term);
+        if (!clean) {
+          sendResponse({ ok: false, error: 'Invalid search query.' });
+          return;
+        }
+        const senderEpoch = bingRunEpoch;
+        const recorded = await enqueueBingMetaOp(async () => {
+          if (bingRunEpoch !== senderEpoch || !(await ensureBingRunningCached())) {
+            return false;
+          }
+          const data = await chrome.storage.local.get([
+            'bingAutomationMeta',
+            'bingAutomationRuntime'
+          ]);
+          const runtime = data.bingAutomationRuntime;
+          const currentStartedAt =
+            typeof runtime?.startedAt === 'number' ? runtime.startedAt : null;
+          if (!runtime?.running || currentStartedAt !== expectedStartedAt) {
+            return false;
+          }
+          const prevMeta =
+            data.bingAutomationMeta && typeof data.bingAutomationMeta === 'object'
+              ? data.bingAutomationMeta
+              : {};
+          const prevRecent = Array.isArray(prevMeta.recentQueries) ? prevMeta.recentQueries : [];
+          const key = clean.toLowerCase();
+          const updatedRecentQueries = [
+            ...prevRecent.filter(
+              (item) =>
+                typeof item === 'string' && item.trim() && item.trim().toLowerCase() !== key
+            ),
+            clean
+          ].slice(-RECENT_QUERY_HISTORY_LIMIT);
+          await chrome.storage.local.set({
+            bingAutomationMeta: {
+              ...prevMeta,
+              recentQueries: updatedRecentQueries
+            }
+          });
+          return true;
+        });
+        sendResponse({ ok: recorded });
         return;
       }
 

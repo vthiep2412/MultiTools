@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   BING_QUERY_BANK,
+  RECENT_QUERY_HISTORY_LIMIT,
   buildBingSearchUrl,
   getDwellMs,
   getNextJitteredAlarmTimestamp,
@@ -71,6 +72,19 @@ describe('bing-automation-utils', () => {
     expect(queries).not.toContain('already seen topic');
     expect(updatedRecentQueries.length).toBeLessThanOrEqual(6);
     expect(updatedRecentQueries.slice(-5)).toEqual(queries);
+  });
+
+  test('pickUniqueQueries caps default history at 150 and reuses historical terms when fresh terms run out', () => {
+    expect(RECENT_QUERY_HISTORY_LIMIT).toBe(150);
+    const fullHistory = Array.from({ length: 170 }, (_, i) => `recent history topic number ${i + 1}`);
+    const bankAndHistory = [...fullHistory, ...BING_QUERY_BANK];
+    const { queries, updatedRecentQueries } = pickUniqueQueries({
+      count: 10,
+      recentQueries: bankAndHistory
+    });
+
+    expect(queries.length).toBe(10);
+    expect(updatedRecentQueries.length).toBe(150);
   });
 
   test('timing helpers stay within expected bounds', () => {

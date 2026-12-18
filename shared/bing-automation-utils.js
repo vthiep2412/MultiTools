@@ -174,6 +174,8 @@ function shuffleArray(items, rng = Math.random) {
   return arr;
 }
 
+export const RECENT_QUERY_HISTORY_LIMIT = 150;
+
 /**
  * Picks unique ASCII search queries from candidates and BING_QUERY_BANK while avoiding recent history.
  */
@@ -181,7 +183,7 @@ export function pickUniqueQueries({
   count,
   candidates = [],
   recentQueries = [],
-  maxHistory = 200,
+  maxHistory = RECENT_QUERY_HISTORY_LIMIT,
   rng = Math.random
 } = {}) {
   const targetCount = Math.max(0, Math.floor(Number(count) || 0));
@@ -241,7 +243,7 @@ export function pickUniqueQueries({
     mergedHistory.push(q);
   }
 
-  const historyLimit = Math.max(1, Math.floor(Number(maxHistory) || 200));
+  const historyLimit = Math.max(1, Math.floor(Number(maxHistory) || RECENT_QUERY_HISTORY_LIMIT));
   const updatedRecentQueries = mergedHistory.slice(-historyLimit);
 
   return {

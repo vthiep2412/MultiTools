@@ -3,7 +3,7 @@
   if (globalThis[LOADED_SYM]) return;
   globalThis[LOADED_SYM] = true;
 
-  const RECENT_QUERY_HISTORY_LIMIT = 200;
+  const RECENT_QUERY_HISTORY_LIMIT = 150;
   let aborted = false;
   const activeTimeouts = new Set();
   const activeObservers = new Set();
@@ -364,15 +364,27 @@
     }
   }
 
-  function takeFallbackQuery(fallbackQueue, usedSet) {
-    while (Array.isArray(fallbackQueue) && fallbackQueue.length > 0) {
-      const clean = sanitizeAsciiQuery(fallbackQueue.shift());
+  function takeFallbackQuery(fallbackQueue, runUsedSet, recentHistorySet = null) {
+    if (!Array.isArray(fallbackQueue) || fallbackQueue.length === 0) return '';
+    const remaining = [];
+    let freshIdx = -1;
+    let fallbackIdx = -1;
+    for (let i = 0; i < fallbackQueue.length; i += 1) {
+      const clean = sanitizeAsciiQuery(fallbackQueue[i]);
       if (!clean) continue;
       const key = clean.toLowerCase();
-      if (usedSet.has(key)) continue;
-      return clean;
+      if (runUsedSet?.has(key)) continue;
+      const idx = remaining.length;
+      remaining.push(clean);
+      if (fallbackIdx === -1) fallbackIdx = idx;
+      if (freshIdx === -1 && (!recentHistorySet || !recentHistorySet.has(key))) {
+        freshIdx = idx;
+      }
     }
-    return '';
+    const pickIdx = freshIdx !== -1 ? freshIdx : fallbackIdx;
+    const chosen = pickIdx !== -1 ? remaining.splice(pickIdx, 1)[0] : '';
+    fallbackQueue.splice(0, fallbackQueue.length, ...remaining);
+    return chosen;
   }
 
   function extractBingPageQueries(limit = 32, excludeSet = new Set()) {
@@ -600,30 +612,34 @@
     return updateRuntimeForRun((current) => ({ ...current, ...patch }), expectedStartedAt);
   }
 
-  function recordRecentQuery(term) {
+  async function getRecentQueryHistorySet() {
+    const metaData = await chrome.storage.local.get('bingAutomationMeta');
+    const recentList = Array.isArray(metaData.bingAutomationMeta?.recentQueries)
+      ? metaData.bingAutomationMeta.recentQueries
+      : [];
+    const recentSet = new Set();
+    for (const item of recentList.slice(-RECENT_QUERY_HISTORY_LIMIT)) {
+      const cleanRecent = sanitizeAsciiQuery(item);
+      if (cleanRecent) {
+        recentSet.add(cleanRecent.toLowerCase());
+      }
+    }
+    return recentSet;
+  }
+
+  async function recordRecentQuery(term, expectedStartedAt = currentRunStartedAt) {
     const clean = sanitizeAsciiQuery(term);
-    if (!clean) return Promise.resolve();
-    return enqueueRuntimeOp(async () => {
-      const data = await chrome.storage.local.get('bingAutomationMeta');
-      const prevMeta =
-        data.bingAutomationMeta && typeof data.bingAutomationMeta === 'object'
-          ? data.bingAutomationMeta
-          : {};
-      const prevRecent = Array.isArray(prevMeta.recentQueries) ? prevMeta.recentQueries : [];
-      const key = clean.toLowerCase();
-      const updatedRecentQueries = [
-        ...prevRecent.filter(
-          (item) => typeof item === 'string' && item.trim() && item.trim().toLowerCase() !== key
-        ),
-        clean
-      ].slice(-RECENT_QUERY_HISTORY_LIMIT);
-      await chrome.storage.local.set({
-        bingAutomationMeta: {
-          ...prevMeta,
-          recentQueries: updatedRecentQueries
-        }
+    if (!clean || expectedStartedAt === null || aborted) return false;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'RECORD_BING_RECENT_QUERY',
+        term: clean,
+        startedAt: expectedStartedAt
       });
-    });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
   }
 
   function waitForElements(selectors, callback, maxWaitMs = jitterMs(5000, 300), startedAt = Date.now()) {
@@ -681,23 +697,16 @@
     const searchOffset = Math.floor(Math.random() * 4) - 1;
     const maxSearches = Math.max(3, baseMaxSearches + searchOffset);
 
-    const metaData = await chrome.storage.local.get('bingAutomationMeta');
-    const recentList = Array.isArray(metaData.bingAutomationMeta?.recentQueries)
-      ? metaData.bingAutomationMeta.recentQueries
-      : [];
-    const usedSet = new Set();
-    for (const item of recentList.slice(-RECENT_QUERY_HISTORY_LIMIT)) {
-      const cleanRecent = sanitizeAsciiQuery(item);
-      if (cleanRecent) {
-        usedSet.add(cleanRecent.toLowerCase());
-      }
-    }
+    const recentHistorySet = await getRecentQueryHistorySet();
+    if (aborted) return;
+    const runUsedSet = new Set();
     const seedKey = getCurrentPageQueryKey();
     if (seedKey) {
-      usedSet.add(seedKey);
+      runUsedSet.add(seedKey);
     }
 
-    const bingQueries = extractBingPageQueries(maxSearches, usedSet);
+    const scrapeExcludeSet = new Set([...recentHistorySet, ...runUsedSet]);
+    const bingQueries = extractBingPageQueries(maxSearches, scrapeExcludeSet);
     const searches = [...bingQueries];
     while (searches.length < maxSearches) {
       searches.push('');
@@ -708,7 +717,10 @@
       : [];
     let nextSearchTerm = searches.shift();
     if (!nextSearchTerm) {
-      nextSearchTerm = takeFallbackQuery(remainingFallbacks, usedSet);
+      nextSearchTerm = takeFallbackQuery(remainingFallbacks, runUsedSet, recentHistorySet);
+    }
+    if (!nextSearchTerm) {
+      nextSearchTerm = extractBingPageQueries(1, runUsedSet)[0] || '';
     }
 
     if (!nextSearchTerm) {
@@ -716,15 +728,16 @@
       return;
     }
 
-    usedSet.add(nextSearchTerm.toLowerCase());
+    runUsedSet.add(nextSearchTerm.toLowerCase());
     await recordRecentQuery(nextSearchTerm);
+    if (aborted) return;
     const restAtRemaining = buildRestCheckpoints(searches.length, config);
 
     await saveRuntime({
       running: true,
       searches,
       fallbackQueries: remainingFallbacks,
-      usedQueries: Array.from(usedSet).slice(-RECENT_QUERY_HISTORY_LIMIT),
+      usedQueries: Array.from(runUsedSet).slice(-RECENT_QUERY_HISTORY_LIMIT),
       tabsToClose: [],
       nextTurnAt: Date.now() + (config.autoBingEarnPage ? 4500 : 2500),
       restAtRemaining,
@@ -915,28 +928,33 @@
           }
 
           if (aborted) return;
-          const usedSet = new Set(
+          const runUsedSet = new Set(
             (Array.isArray(runtime.usedQueries) ? runtime.usedQueries : [])
               .map((q) => String(q || '').toLowerCase())
               .filter(Boolean)
           );
           const pageQueryKey = getCurrentPageQueryKey();
           if (pageQueryKey) {
-            usedSet.add(pageQueryKey);
+            runUsedSet.add(pageQueryKey);
           }
+          const turnExcludeSet = new Set(runUsedSet);
           for (const queued of searches) {
             if (queued) {
-              usedSet.add(String(queued).toLowerCase());
+              turnExcludeSet.add(String(queued).toLowerCase());
             }
           }
+          const recentHistorySet = await getRecentQueryHistorySet();
+          if (aborted) return;
+          const scrapeExcludeSet = new Set([...turnExcludeSet, ...recentHistorySet]);
 
           const emptySlots = searches.filter((q) => !q).length;
           if (emptySlots > 0) {
-            const scraped = extractBingPageQueries(emptySlots, usedSet);
+            const scraped = extractBingPageQueries(emptySlots, scrapeExcludeSet);
             let scrapeIdx = 0;
             for (let i = 0; i < searches.length && scrapeIdx < scraped.length; i += 1) {
               if (!searches[i]) {
                 searches[i] = scraped[scrapeIdx];
+                turnExcludeSet.add(scraped[scrapeIdx].toLowerCase());
                 scrapeIdx += 1;
               }
             }
@@ -947,10 +965,13 @@
             : [];
           let nextTerm = searches.shift();
           if (!nextTerm) {
-            nextTerm = takeFallbackQuery(remainingFallbacks, usedSet);
+            nextTerm = takeFallbackQuery(remainingFallbacks, turnExcludeSet, recentHistorySet);
+          }
+          if (!nextTerm) {
+            nextTerm = extractBingPageQueries(1, turnExcludeSet)[0] || '';
           }
           if (nextTerm) {
-            usedSet.add(nextTerm.toLowerCase());
+            runUsedSet.add(nextTerm.toLowerCase());
           }
           const estTypingMs =
             useHumanTyping && nextTerm
@@ -965,6 +986,25 @@
           }
           if (aborted) return;
 
+          if (!nextTerm) {
+            await updateRuntimeForRun((current) => {
+              const shouldStop = !current.rewardsActive && current.tabsToClose.length === 0;
+              return {
+                ...current,
+                searches: [],
+                fallbackQueries: remainingFallbacks,
+                usedQueries: Array.from(runUsedSet).slice(-RECENT_QUERY_HISTORY_LIMIT),
+                searchDone: true,
+                nextTurnAt: null,
+                ...(shouldStop ? { running: false, devTestPage: null } : {})
+              };
+            });
+            if (config.autoCloseWhenDone) {
+              await closeCurrentTab();
+            }
+            return;
+          }
+
           if (searches.length === 0 && config.openPointBreakdown) {
             const breakdownTabId = await openBackgroundTab('https://rewards.bing.com/earn');
             if (breakdownTabId === null) {
@@ -975,12 +1015,10 @@
           await saveRuntime({
             searches,
             fallbackQueries: remainingFallbacks,
-            usedQueries: Array.from(usedSet).slice(-RECENT_QUERY_HISTORY_LIMIT)
+            usedQueries: Array.from(runUsedSet).slice(-RECENT_QUERY_HISTORY_LIMIT)
           });
-          if (nextTerm) {
-            await recordRecentQuery(nextTerm);
-          }
-          if (!aborted && nextTerm) {
+          await recordRecentQuery(nextTerm);
+          if (!aborted) {
             await navigateToNextSearch(nextTerm, useHumanTyping);
           }
         };
